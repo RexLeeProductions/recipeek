@@ -18,7 +18,7 @@ const BULLET = /^[\s•●○◦▪▫■□▢☐✓✔✅\-–—*·»«›>]+
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu;
 
 function clean(line) {
-  return line.replace(EMOJI, '').replace(/^\s*\|\s*/, '').replace(/(\d)\s*\|\s*(bs?)\b/g, '$1 l$2').replace(/(\w)\|(\w)/g, '$1l$2').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
+  return line.replace(EMOJI, '').replace(/^\s*\|\s*/, '').replace(/(\d)\s*[|I]\s*(bs?)\b/g, '$1 l$2').replace(/(\w)\|(\w)/g, '$1l$2').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
 }
 
 function looksIngredient(line) {
