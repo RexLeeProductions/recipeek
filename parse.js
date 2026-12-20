@@ -1,0 +1,140 @@
+// Turn messy screenshot / caption text into a recipe draft.
+import { readQty, matchFood } from './nutrition.js';
+
+const NOISE = [
+  /^@\w/, /\blikes?\b.*\d|\d.*\blikes?\b/i, /\bliked by\b/i, /\bview (all )?\d* ?(comments|replies)\b/i, /^reply\b/i,
+  /\bfollow(ing)?\b$/i, /\boriginal audio\b/i, /\bsee translation\b/i, /^\d+[smhdw]\s*(ago)?$/i, /\b\d+[hdw] ago\b/i,
+  /^(home|search|reels|shop|profile|share|save|send|comment|more|sponsored|suggested for you)$/i,
+  /^[\d:]+\s*(am|pm)?$/i, /^\W*$/, /\bad\b.*\bsponsored\b/i, /^(\d+(\.\d+)?[km]?\s*){1,4}$/i, /link in (my )?bio/i,
+  /^#\w+(\s+#\w+)*$/, /\bsave (this|for later)\b/i, /\bcomment\b.*\bbelow\b/i, /\btag a friend\b/i,
+];
+const ING_HEAD = /^(\W*)(ingredients?|what you('| wi)?ll need|you will need|you('| wi)?ll need|shopping list|for the [a-z ]+)\s*:?\s*$/i;
+const ING_INLINE = /^(\W*)ingredients?\s*:\s*(.+)$/i;
+const STEP_HEAD = /^(\W*)(instructions?|method|directions?|steps?|how to( make( it)?)?|preparation|to make|recipe)\s*:?\s*$/i;
+const STEP_INLINE = /^(\W*)(instructions?|method|directions?|steps?)\s*:\s*(.+)$/i;
+const VERBS = /^(preheat|heat|add|mix|stir|cook|bake|combine|place|serve|whisk|pour|season|top|transfer|remove|blend|chop|slice|bring|simmer|let|cut|toss|drizzle|sprinkle|fold|roll|spread|line|grease|in a|in the|meanwhile|once|when|after|then|finally|boil|drain|fry|saute|sauté|roast|grill|air fry|microwave|marinate|garnish|enjoy|store|refrigerate|chill|freeze|divide|assemble|layer|scoop|shape|form|beat|cream|knead|dice|mince|peel|wash|rinse|pat|melt|reduce|return|set aside|flip|cover|uncover)\b/i;
+const STEP_NUM = /^\s*(step\s*)?\d{1,2}\s*[.):-]\s+/i;
+const BULLET = /^[\s•●○◦▪▫■□▢☐✓✔✅\-–—*·»«›>]+/u;
+const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu;
+
+function clean(line) {
+  return line.replace(EMOJI, '').replace(/^\s*\|\s*/, '').replace(/(\d)\s*\|\s*(bs?)\b/g, '$1 l$2').replace(/(\w)\|(\w)/g, '$1l$2').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
+}
+
+function looksIngredient(line) {
+  const s = line.replace(BULLET, '');
+  if (s.length > 90) return false;
+  const [qty, rest] = readQty(s);
+  if (qty != null && rest.length > 1 && !STEP_NUM.test(line)) return true;
+  if (BULLET.test(line) && s.length < 50 && matchFood(s)) return true;
+  return false;
+}
+
+function looksStep(line) {
+  return STEP_NUM.test(line) || VERBS.test(line.replace(BULLET, '')) || line.length > 80;
+}
+
+/** Split "2 cups rice, 1 lb chicken, 1 onion, diced" into lines starting with amounts. */
+function splitList(text) {
+  const parts = text.split(/[,;]|\s\+\s/).map(s => s.trim()).filter(Boolean);
+  const out = [];
+  for (const p of parts) {
+    if (out.length && readQty(p)[0] == null && !matchFood(p)) out[out.length - 1] += ', ' + p;
+    else out.push(p);
+  }
+  return out;
+}
+
+export function parseRecipeText(raw) {
+  const lines = raw.split(/\r?\n/).map(clean).filter(l => l.length > 1 && !NOISE.some(r => r.test(l)));
+  let mode = null, title = '', servings = null, minutes = null;
+  const ings = [], steps = [], notes = [];
+
+  for (const line of lines) {
+    const sv = line.match(/\b(\d+)\s*(servings|portions)\b/i) || line.match(/\b(serves|servings?|makes|yields?|portions?)\s*:?\s*(\d+)/i);
+    if (sv && servings == null) servings = +(sv[2] && /\d/.test(sv[2]) ? sv[2] : sv[1]);
+    const tm = line.match(/\b(total|ready in|cook(ing)?|prep)\s*(time)?\s*:?\s*(\d+)\s*(min|minutes|mins|hrs?|hours?)/i);
+    if (tm) minutes = (minutes || 0) + (+tm[4]) * (/h/i.test(tm[5]) ? 60 : 1);
+    const tm2 = !tm && minutes == null && line.length < 45 && !mode && line.match(/\b(\d+)\s*(minutes|mins?)\b/i);
+    if (tm2) minutes = +tm2[1];
+
+    if (ING_HEAD.test(line)) { mode = 'ing'; continue; }
+    if (STEP_HEAD.test(line)) { mode = 'step'; continue; }
+    let m = line.match(ING_INLINE);
+    if (m) { mode = 'ing'; ings.push(...splitList(m[2])); continue; }
+    m = line.match(STEP_INLINE);
+    if (m) { mode = 'step'; steps.push(m[3]); continue; }
+    if (sv && line.length < 40) continue;
+    if ((tm || tm2) && line.length < 50) continue;
+
+    if (mode === 'ing') {
+      if (looksStep(line) && !looksIngredient(line)) { mode = 'step'; }
+      else {
+        const s = line.replace(BULLET, '');
+        if (s.split(',').length >= 3 && (s.match(/\d/g) || []).length >= 2) { ings.push(...splitList(s)); continue; }
+        if (ings.length && !BULLET.test(line) && readQty(s)[0] == null && /^[a-z(]/.test(s) && !matchFood(s)) ings[ings.length - 1] += ' ' + s;
+        else ings.push(s);
+        continue;
+      }
+    }
+    if (mode === 'step') {
+      const s = line.replace(STEP_NUM, '').replace(BULLET, '');
+      const newStep = STEP_NUM.test(line) || BULLET.test(line) || !steps.length || /[.!)]$/.test(steps[steps.length - 1]);
+      if (newStep) steps.push(s); else steps[steps.length - 1] += ' ' + s;
+      continue;
+    }
+    // no heading seen yet: guess
+    if (looksIngredient(line)) { ings.push(line.replace(BULLET, '')); continue; }
+    if (STEP_NUM.test(line) || (VERBS.test(line) && line.length > 25)) { steps.push(line.replace(STEP_NUM, '')); mode = steps.length ? 'step' : mode; continue; }
+    if (!title && line.length <= 70 && /\s/.test(line) && !/[.?!]$/.test(line) && !/\d{3,}/.test(line)) { title = line.replace(/^[^a-z0-9]+/i, ''); continue; }
+    notes.push(line);
+  }
+  if (!title) title = guessTitle(ings) || 'New recipe';
+  return { title: titleCase(title), ingredients: ings.map(s => s.trim()).filter(Boolean), steps: steps.map(s => s.trim()).filter(Boolean), servings, minutes, notes: notes.join('\n') };
+}
+
+function guessTitle(ings) {
+  const f = ings.map(i => matchFood(i)).filter(Boolean).filter(f => !['spice', 'fat', 'liquid', 'sauce'].includes(f.group));
+  return f.length ? f.slice(0, 2).map(x => x.name).join(' & ') : '';
+}
+
+function titleCase(s) {
+  if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
+  return s.toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\b(And|With|Of|The|A|In|On|For|To)\b/g, w => w.toLowerCase()).replace(/^./, c => c.toUpperCase());
+}
+
+// ---------- categories ----------
+export const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert', 'Drink', 'Side'];
+export const TAGS = ['High protein', 'Under 500 cal', 'Vegetarian', 'Quick', 'Meal prep'];
+
+const KW = {
+  Breakfast: /\b(pancakes?|waffles?|oatmeal|overnight oats|porridge|granola|french toast|breakfast|brunch|omelet(te)?|frittata|scrambled?|egg muffins?|parfait|bagel|crepes?|hash ?browns?|shakshuka|chia pudding|morning|eggs benedict|breakfast burrito)\b/i,
+  Dessert: /\b(cakes?|cookies?|brownies?|blondies?|pies?|tarts?|cheesecake|pudding|ice cream|fudge|cupcakes?|frosting|dessert|cobbler|crumble|mousse|truffles?|tiramisu|donuts?|doughnuts?|macarons?|sweet treat|banana bread|cinnamon rolls?)\b/i,
+  Snack: /\b(bites|energy balls?|protein balls?|bars?|dip|chips|popcorn|snack|trail mix|crackers|hummus|guacamole|salsa|deviled eggs|jerky|roasted chickpeas)\b/i,
+  Drink: /\b(smoothie|latte|lemonade|cocktail|mocktail|drink|shake|iced coffee|tea|juice|frappe|spritz|margarita)\b/i,
+  Side: /\b(side|coleslaw|slaw|roasted (vegetables|veggies|potatoes|carrots|broccoli)|mashed potatoes|garlic bread|fries|rice pilaf|dinner rolls?)\b/i,
+  Lunch: /\b(salad|sandwich|wraps?|soup|bowls?|quesadillas?|panini|toastie|pita|lunch|grain bowl|poke|sushi|banh mi|melt)\b/i,
+  Dinner: /\b(pasta|spaghetti|lasagna|curry|stir[ -]?fry|roast|casserole|chili|chilli|tacos?|steak|salmon|meatballs?|sheet pan|one pan|one pot|skillet|burgers?|pizza|enchiladas?|risotto|fajitas?|stew|pot pie|gnocchi|dinner|noodles|fried rice|teriyaki|parmesan|parm|alfredo|bolognese|tikka|butter chicken|ramen|pad thai|kebabs?|schnitzel)\b/i,
+};
+const MEAT = /\b(chicken|beef|steak|pork|bacon|ham|sausage|turkey|lamb|salmon|tuna|shrimp|prawns?|fish|cod|tilapia|chorizo|pepperoni|salami|anchov|crab|lobster|scallops?|mince|halibut|haddock|meatballs?|prosciutto|gelatin)\b/i;
+
+export function categorize(recipe, per) {
+  const text = recipe.title + ' \n ' + recipe.ingredients.join(' \n ');
+  const titleText = recipe.title;
+  const types = new Set();
+  for (const t of MEAL_TYPES) if (KW[t].test(titleText)) types.add(t);
+  if (!types.size) for (const t of ['Dessert', 'Breakfast', 'Drink', 'Snack']) if (KW[t].test(text)) { types.add(t); break; }
+  if (types.has('Dessert')) types.delete('Snack');
+  if (!types.size) {
+    if (per && per.kcal && per.kcal < 250) types.add('Snack');
+    else { types.add('Dinner'); if (/salad|bowl|wrap|sandwich/i.test(text)) types.add('Lunch'); }
+  }
+  if (types.has('Dinner') && !types.has('Lunch') && /bowl|salad|wrap|soup|tacos?|quesadilla|stir[ -]?fry|fried rice/i.test(titleText)) types.add('Lunch');
+  const tags = new Set();
+  if (per && per.p >= 25) tags.add('High protein');
+  if (per && per.kcal > 0 && per.kcal < 500) tags.add('Under 500 cal');
+  if (!MEAT.test(text)) tags.add('Vegetarian');
+  if (recipe.minutes && recipe.minutes <= 30) tags.add('Quick');
+  if (/meal prep|make ahead|freezer|batch/i.test(text + ' ' + (recipe.notes || ''))) tags.add('Meal prep');
+  return { mealTypes: [...types], tags: [...tags] };
+}
