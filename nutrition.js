@@ -335,7 +335,7 @@ export function recipeNutrition(lines, servings) {
 }
 
 // ---------- scaling ----------
-const FRACS = [[0, ''], [1 / 8, '⅛'], [1 / 4, '¼'], [1 / 3, '⅓'], [1 / 2, '½'], [2 / 3, '⅔'], [3 / 4, '¾'], [1, '']];
+const FRACS = [[0, ''], [1 / 8, '1/8'], [1 / 4, '1/4'], [1 / 3, '1/3'], [1 / 2, '1/2'], [2 / 3, '2/3'], [3 / 4, '3/4'], [1, '']];
 export function niceNumber(x) {
   if (x >= 10) return String(Math.round(x));
   const whole = Math.floor(x), frac = x - whole;
@@ -344,7 +344,7 @@ export function niceNumber(x) {
   const w = whole + (best[0] === 1 ? 1 : 0);
   const fs = best[0] === 1 ? '' : best[1];
   if (!w && !fs) return String(Math.round(x * 100) / 100);
-  return (w ? w : '') + fs;
+  return [w || '', fs].filter(Boolean).join(' ');
 }
 
 /** Rewrite an ingredient line with its amount multiplied by factor. */

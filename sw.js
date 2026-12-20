@@ -1,7 +1,7 @@
 // Keeps Plateful working offline. AI model files are cached by the AI libraries themselves.
-const VERSION = 'plateful-v1';
+const VERSION = 'plateful-v2';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
-  'app.js', 'db.js', 'nutrition.js', 'parse.js', 'meals.js', 'vision.js', 'samples.js'];
+  'app.js', 'db.js', 'nutrition.js', 'parse.js', 'meals.js', 'vision.js', 'samples.js', 'fractions.js'];
 const CDN = ['cdn.jsdelivr.net', 'tessdata.projectnaptha.com'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));

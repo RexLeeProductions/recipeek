@@ -17,8 +17,27 @@ const STEP_NUM = /^\s*(step\s*)?\d{1,2}\s*[.):-]\s+/i;
 const BULLET = /^[\s•●○◦▪▫■□▢☐✓✔✅\-–—*·»«›>]+/u;
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu;
 
+// Fractions as the text reader tends to misread them, written back as plain "1/2".
+const UNI_FRAC = { '½': '1/2', '⅓': '1/3', '⅔': '2/3', '¼': '1/4', '¾': '3/4', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8', '⅕': '1/5' };
+const VOL = '(?=\\s*(cups?|c\\b|tsps?|tbsps?|teaspoons?|tablespoons?|oz|ounces?|lbs?|pounds?|sticks?|cans?))';
+export function fixFractions(line) {
+  let s = line.replace(/⁄|∕/g, '/'); // fraction slash -> plain slash
+  s = s.replace(/(\d)\s*0z\b/g, '$1 oz').replace(/^[eo©®+]\s+(?=\d)/, ''); // "0z" read for oz; a bullet read as a letter
+  s = s.replace(/(\d)\s*([½⅓⅔¼¾⅛⅜⅝⅞⅕])/g, '$1 $2').replace(/[½⅓⅔¼¾⅛⅜⅝⅞⅕]/g, c => UNI_FRAC[c]);
+  const start = '(^|[\\s•\\-*»>(·]|\\d\\s)';
+  // "V2", "Y2", "y2", "¥2", "/2" where ½ was; "V4" for ¼; "V3" for ⅓
+  s = s.replace(new RegExp(start + '[VvYy¥\\/]([234])(?=\\s|[a-z]|$)', 'g'), (m, pre, d) => pre + '1/' + d);
+  // "%" where ½ was, before a unit
+  s = s.replace(new RegExp(start + '%' + VOL, 'gi'), (m, pre) => pre + '1/2');
+  // "21/3 cups" is "2 1/3 cups" with the space lost
+  s = s.replace(new RegExp(start + '(\\d)([1-7])\\/([2-8])' + VOL, 'g'), (m, pre, w, a, b) => (+a < +b ? `${pre}${w} ${a}/${b}` : m));
+  // slash read as 1, l, I or |: "112 cup" -> "1/2 cup", "314 tsp" -> "3/4 tsp"
+  s = s.replace(new RegExp(start + '([123])[1lI|]([2348])' + VOL, 'gi'), (m, pre, a, b) => (+a < +b ? pre + a + '/' + b : m));
+  return s;
+}
+
 function clean(line) {
-  return line.replace(EMOJI, '').replace(/^\s*\|\s*/, '').replace(/(\d)\s*[|I]\s*(bs?)\b/g, '$1 l$2').replace(/(\w)\|(\w)/g, '$1l$2').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
+  return fixFractions(line).replace(EMOJI, '').replace(/^\s*\|\s*/, '').replace(/(\d)\s*[|I]\s*(bs?)\b/g, '$1 l$2').replace(/(\w)\|(\w)/g, '$1l$2').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
 }
 
 function looksIngredient(line) {

@@ -1,5 +1,6 @@
 // On-device photo AI. Nothing is uploaded: the models download once and run on the phone.
 import { matchFood, FOODS } from './nutrition.js';
+import { fixAmounts } from './fractions.js';
 
 const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
 // 3.8.1, not 4.x: the 4.x runtime cannot open this model (missing Cast operator), tested 2026-12-20.
@@ -46,8 +47,10 @@ export async function readText(blobs, onProgress = () => {}) {
   for (let i = 0; i < blobs.length; i++) {
     onProgress(i / blobs.length, `Reading picture ${i + 1} of ${blobs.length}…`);
     const canvas = await prepForOcr(blobs[i]);
-    const { data } = await ocrWorker.recognize(canvas);
-    texts.push(data.text);
+    const { data } = await ocrWorker.recognize(canvas, {}, { text: true, blocks: true });
+    const lines = (data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines));
+    try { texts.push(lines.length ? fixAmounts(lines, canvas) : data.text); }
+    catch (e) { console.warn('fraction check skipped', e); texts.push(data.text); }
   }
   onProgress(1, 'Done');
   return texts.join('\n');
