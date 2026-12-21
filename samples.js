@@ -1,4 +1,4 @@
-// Three sample recipes written like social media captions, so new users can see how Plateful works.
+// Three sample recipes written like social media captions, so new users can see how Recipeek works.
 export const SAMPLES = [
 `High Protein Chicken Burrito Bowls 🌯🔥
 Serves 4 | 30 minutes

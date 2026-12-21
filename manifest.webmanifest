@@ -1,6 +1,6 @@
 {
-  "name": "Plateful: Recipe Saver & Fridge Meals",
-  "short_name": "Plateful",
+  "name": "Recipeek: Recipe Saver & Fridge Meals",
+  "short_name": "Recipeek",
   "description": "Save recipes from screenshots, count calories and protein per serving, and build healthy meals from your fridge.",
   "start_url": "./",
   "scope": "./",

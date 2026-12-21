@@ -107,11 +107,11 @@ async function viewRecipes() {
   }
   const empty = !recipes.length ? h('div', { class: 'card empty' },
     h('h2', {}, 'Save your first recipe'),
-    h('p', {}, 'Take a screenshot of any recipe on Instagram, TikTok, Facebook or Pinterest, then add it here. Plateful reads it, counts the calories and protein per serving, and files it for you.'),
+    h('p', {}, 'Take a screenshot of any recipe on Instagram, TikTok, Facebook or Pinterest, then add it here. Recipeek reads it, counts the calories and protein per serving, and files it for you.'),
     h('a', { class: 'btn primary', href: '#add' }, '➕ Add a recipe'),
     h('button', { class: 'btn', onclick: loadSamples }, 'Try 3 sample recipes')) : null;
   return h('section', {},
-    header('Plateful'),
+    header('Recipeek'),
     recipes.length ? h('input', { class: 'search', type: 'search', placeholder: `Search ${recipes.length} recipes or ingredients`, value: state.search,
       oninput: e => { state.search = e.target.value; clearTimeout(state.t); state.t = setTimeout(async () => { const el = await viewRecipes(); main.replaceChildren(el); const s = $('.search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }, 250); } }) : null,
     recipes.length ? h('div', { class: 'chips scroll' }, filters.map(f => h('button', { class: 'chip' + (state.filter === f ? ' on' : ''), onclick: () => { state.filter = f; render(); } }, PLURAL[f] || f))) : null,
@@ -327,7 +327,7 @@ async function viewPantry() {
   return h('section', {}, header('My Kitchen'),
     h('div', { class: 'card big-choice' },
       h('h2', {}, '📷 Scan your fridge or pantry'),
-      h('p', { class: 'muted' }, 'Take a photo of a shelf. Plateful spots the food and reads package labels, right on your phone.'),
+      h('p', { class: 'muted' }, 'Take a photo of a shelf. Recipeek spots the food and reads package labels, right on your phone.'),
       h('button', { class: 'btn primary', onclick: scan }, 'Take or choose a photo'), scanBox),
     h('div', { class: 'card' },
       h('div', { class: 'row gap' }, input, loc, h('button', { class: 'btn primary', onclick: add }, 'Add')),
@@ -349,8 +349,8 @@ async function viewMeals() {
   const assume = await db.getSetting('assumeStaples', true);
   const keys = pantryKeys(pantry, assume);
   const recipes = await db.all('recipes');
-  if (!pantry.length) return h('section', {}, header('Meals'), h('div', { class: 'card empty' }, h('h2', {}, 'Tell Plateful what you have'),
-    h('p', {}, 'Scan or list what is in your fridge and pantry, and Plateful will build healthy meals from it and show which saved recipes you can make now.'),
+  if (!pantry.length) return h('section', {}, header('Meals'), h('div', { class: 'card empty' }, h('h2', {}, 'Tell Recipeek what you have'),
+    h('p', {}, 'Scan or list what is in your fridge and pantry, and Recipeek will build healthy meals from it and show which saved recipes you can make now.'),
     h('a', { class: 'btn primary', href: '#pantry' }, '🥕 Go to My Kitchen')));
   const types = ['All', 'Breakfast', 'Lunch', 'Dinner', 'Snack'];
   const matches = matchRecipes(recipes, keys).filter(m => m.pct >= 0.5 && (state.mealType === 'All' || (m.recipe.mealTypes || []).includes(state.mealType))).slice(0, 8);
@@ -372,7 +372,7 @@ function ideaCard(i) {
     h('h3', {}, 'You need (1 serving)'), h('ul', {}, i.ingredients.map(x => h('li', {}, x))),
     h('h3', {}, 'How to make it'), h('ol', {}, i.steps.map(s => h('li', {}, s))),
     h('p', { class: 'small muted' }, `Carbs ${r0(i.per.c)} g · Fat ${r0(i.per.f)} g · Fibre ${r0(i.per.fib)} g`),
-    h('button', { class: 'btn', onclick: async () => { const rec = await saveRecipe({ title: i.title, servings: 1, minutes: i.minutes, ingredients: i.ingredients, steps: i.steps, notes: 'Made by Plateful from my kitchen.', source: 'Plateful idea', auto: true }); toast('Saved to your recipes'); location.hash = '#recipe/' + rec.id; } }, '⭐ Save to my recipes'));
+    h('button', { class: 'btn', onclick: async () => { const rec = await saveRecipe({ title: i.title, servings: 1, minutes: i.minutes, ingredients: i.ingredients, steps: i.steps, notes: 'Made by Recipeek from my kitchen.', source: 'Recipeek idea', auto: true }); toast('Saved to your recipes'); location.hash = '#recipe/' + rec.id; } }, '⭐ Save to my recipes'));
   return h('div', { class: 'card idea' },
     h('button', { class: 'idea-head', onclick: () => { body.hidden = !body.hidden; } },
       h('div', {}, h('span', { class: 'muted small' }, i.type + ' · ' + i.minutes + ' min'), h('strong', {}, i.title),
@@ -413,7 +413,7 @@ async function viewSettings() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   return h('section', {}, h('header', { class: 'top' }, h('a', { href: '#recipes', class: 'icon-btn' }, '‹ Back'), h('h1', {}, 'Settings')),
-    !standalone ? h('div', { class: 'card tip' }, h('h2', {}, '📲 Put Plateful on your home screen'),
+    !standalone ? h('div', { class: 'card tip' }, h('h2', {}, '📲 Put Recipeek on your home screen'),
       h('p', {}, ios ? 'In Safari, tap the Share button, then "Add to Home Screen".' : 'In Chrome, tap the ⋮ menu, then "Add to Home screen" or "Install app".'),
       h('p', { class: 'small muted' }, 'It then opens full-screen like any other app, and works without internet.')) : null,
     h('div', { class: 'card' }, h('h2', {}, '📷 Photo AI'),
@@ -428,7 +428,7 @@ async function viewSettings() {
       h('div', { class: 'row gap' },
         h('button', { class: 'btn', onclick: async () => {
           const blob = new Blob([await db.exportAll()], { type: 'application/json' });
-          const a = h('a', { href: URL.createObjectURL(blob), download: `plateful-backup-${new Date().toISOString().slice(0, 10)}.json` }); document.body.append(a); a.click(); a.remove();
+          const a = h('a', { href: URL.createObjectURL(blob), download: `recipeek-backup-${new Date().toISOString().slice(0, 10)}.json` }); document.body.append(a); a.click(); a.remove();
         } }, 'Save backup'),
         h('button', { class: 'btn', onclick: () => {
           const i = h('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
@@ -437,11 +437,11 @@ async function viewSettings() {
         } }, 'Restore backup'))),
     h('div', { class: 'card' }, h('h2', {}, '🧪 Samples'), h('button', { class: 'btn', onclick: loadSamples }, 'Add 3 sample recipes')),
     h('div', { class: 'card' }, h('h2', {}, '🔒 Privacy'),
-      h('p', {}, 'Plateful has no account and no servers. Your recipes, photos and kitchen list stay on this device. The free AI models are downloaded from public libraries and run on your phone.'),
+      h('p', {}, 'Recipeek has no account and no servers. Your recipes, photos and kitchen list stay on this device. The free AI models are downloaded from public libraries and run on your phone.'),
       h('p', { class: 'small muted' }, 'Nutrition is estimated from average values for each ingredient and is a guide, not medical advice.')),
     h('div', { class: 'card' }, h('h2', {}, 'Start over'),
       h('button', { class: 'btn danger', onclick: async () => { if (confirm('Erase all recipes, kitchen items and lists from this phone? Save a backup first if you want to keep them.')) { for (const s of ['recipes', 'pantry', 'shopping']) await db.clear(s); toast('Erased'); location.hash = '#recipes'; } } }, 'Erase everything')),
-    h('p', { class: 'center small muted' }, 'Plateful 1.0'));
+    h('p', { class: 'center small muted' }, 'Recipeek 1.0'));
 }
 
 // ---------- start ----------

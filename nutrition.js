@@ -1,4 +1,4 @@
-// Plateful nutrition table: values per 100 g (USDA-style averages).
+// Recipeek nutrition table: values per 100 g (USDA-style averages).
 // Row: names (| separated, first is the display name) ; group ; kcal ; protein ; carbs ; fat ; fibre ; grams per cup ; grams per piece ; grams per can/jar
 // Groups: meat, fish, egg, plant (plant protein), dairy, grain, starch, veg, greens, fruit, fat, nut, sauce, sweet, spice, liquid
 const RAW = `
