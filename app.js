@@ -4,7 +4,8 @@ import { parseRecipeText, categorize, MEAL_TYPES, TAGS } from './parse.js';
 import { pantryKeys, matchRecipes, buildMeals, haveFood } from './meals.js';
 import * as vision from './vision.js';
 import { SAMPLES } from './samples.js';
-import { showInstall, offerInstall, isStandalone } from './install.js';
+import { showInstall, offerInstall, isStandalone, isIOS } from './install.js';
+import { isUnlocked, loadUnlock, redeem, ownedPacks, packRecipes, PACKS, ETSY_SHOP } from './unlock.js';
 
 // ---------- tiny DOM helper (all text goes in as text, never as HTML) ----------
 function h(tag, attrs, ...kids) {
@@ -68,15 +69,87 @@ function nav() {
 
 async function render() {
   urls.forEach(URL.revokeObjectURL); urls = [];
+  if (!isUnlocked()) { main.replaceChildren(viewLock()); $('#nav').replaceChildren(); return; }
   const [route, arg] = (location.hash.slice(1) || 'recipes').split('/');
   const views = { recipes: viewRecipes, recipe: viewRecipe, add: viewAdd, edit: viewEdit, pantry: viewPantry, meals: viewMeals, list: viewList, settings: viewSettings };
   const view = views[route] || viewRecipes;
   const content = await view(arg);
   main.replaceChildren(content);
   $('#nav').replaceChildren(nav());
-  window.scrollTo(0, 0);
+  if (route === 'settings' && arg === 'packs') $('#packs')?.scrollIntoView(); else window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', render);
+
+// ---------- unlock codes and recipe packs ----------
+/** A box to type a code into. onDone(result) runs after a good code. */
+function codeBox(onDone) {
+  const input = h('input', { class: 'search code-input', placeholder: 'XXX-XXXX-XXXX-XXXX', autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Code',
+    onkeydown: e => { if (e.key === 'Enter') go(); } });
+  const out = h('p', { class: 'small', role: 'status' });
+  const btn = h('button', { class: 'btn primary', onclick: () => go() }, 'Unlock');
+  async function go() {
+    if (!input.value.trim()) return input.focus();
+    btn.disabled = true; out.className = 'small muted'; out.textContent = 'Checking…';
+    try {
+      const r = await redeem(input.value);
+      if (!r) { out.className = 'small warn'; out.textContent = 'That code didn’t work. Check it against the PDF from your Etsy download (letters and numbers only, no O, I or L).'; }
+      else {
+        if (r.type === 'pack') { const n = await addPackRecipes(r.pack, r.recipes); toast(`${r.pack.name}: ${n} recipes added`); }
+        out.textContent = '';
+        input.value = '';
+        await onDone(r);
+      }
+    } catch (e) { out.className = 'small warn'; out.textContent = e.message; }
+    btn.disabled = false;
+  }
+  return h('div', {}, h('div', { class: 'code-row' }, input, btn), out);
+}
+
+async function addPackRecipes(pack, texts) {
+  const have = new Set((await db.all('recipes')).filter(r => r.pack === pack.id).map(r => r.title));
+  let n = 0;
+  for (const t of texts) {
+    const d = draftFromText(t, null);
+    if (have.has(d.title)) continue;
+    d.pack = pack.id; d.source = 'Recipeek ' + pack.name + ' pack';
+    await saveRecipe(d); n++;
+  }
+  return n;
+}
+
+function viewLock() {
+  const iphoneBrowser = isIOS && !isStandalone();
+  return h('section', { class: 'lock' },
+    h('img', { src: 'icon-192.png', alt: '', width: 84, height: 84 }),
+    h('h1', {}, 'Welcome to Recipeek'),
+    h('p', { class: 'muted' }, 'Enter the unlock code from the Start Here PDF in your Etsy download. You only do this once.'),
+    iphoneBrowser ? h('div', { class: 'card tip small' }, h('strong', {}, 'On iPhone: '), 'put Recipeek on your home screen first, then open it from the icon and enter your code there. Safari and the home-screen app keep separate data.',
+      h('div', {}, h('button', { class: 'btn small', style: 'margin-top:8px', onclick: () => showInstall({ force: true }) }, 'Show me how'))) : null,
+    h('div', { class: 'card' }, codeBox(async r => {
+      if (r.type === 'app') { toast('Welcome to Recipeek!'); render(); }
+      else toast('Recipe pack saved. Now enter your Recipeek code (it starts with RPK).');
+    })),
+    h('p', { class: 'small muted' }, 'Lost your code? On Etsy, open Purchases and download the files again.'),
+    h('p', { class: 'small' }, 'Don’t have Recipeek yet? ', h('a', { href: ETSY_SHOP, target: '_blank', rel: 'noopener' }, 'Get it on Etsy')));
+}
+
+async function packsCard() {
+  const owned = await ownedPacks();
+  return h('div', { class: 'card', id: 'packs' }, h('h2', {}, '🎁 Recipe packs'),
+    h('p', { class: 'small muted' }, 'Ready-made recipes with calories and protein already counted. Buy a pack on Etsy, then enter its code below.'),
+    PACKS.map(p => h('div', { class: 'pack' },
+      h('div', {}, h('strong', {}, p.emoji + ' ' + p.name), h('p', { class: 'small muted' }, p.blurb)),
+      owned[p.id]
+        ? h('button', { class: 'btn small', onclick: async e => {
+            e.target.disabled = true;
+            try { const n = await addPackRecipes(p, await packRecipes(p.id)); toast(n ? `${n} recipes added` : 'All of this pack’s recipes are already here'); }
+            catch (err) { alert(err.message); }
+            e.target.disabled = false;
+          } }, '✓ Add again')
+        : h('a', { class: 'btn small', href: ETSY_SHOP, target: '_blank', rel: 'noopener' }, 'Get it on Etsy'))),
+    h('h3', {}, 'Have a code?'),
+    codeBox(() => render()));
+}
 
 function header(title, ...right) {
   return h('header', { class: 'top' }, h('h1', {}, title), h('div', { class: 'top-right' }, ...right,
@@ -116,7 +189,9 @@ async function viewRecipes() {
     recipes.length ? h('input', { class: 'search', type: 'search', placeholder: `Search ${recipes.length} recipes or ingredients`, value: state.search,
       oninput: e => { state.search = e.target.value; clearTimeout(state.t); state.t = setTimeout(async () => { const el = await viewRecipes(); main.replaceChildren(el); const s = $('.search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }, 250); } }) : null,
     recipes.length ? h('div', { class: 'chips scroll' }, filters.map(f => h('button', { class: 'chip' + (state.filter === f ? ' on' : ''), onclick: () => { state.filter = f; render(); } }, PLURAL[f] || f))) : null,
-    empty || (shown.length ? list : h('p', { class: 'muted center' }, 'No recipes match.')));
+    empty || (shown.length ? list : h('p', { class: 'muted center' }, 'No recipes match.')),
+    recipes.length && Object.keys(await ownedPacks()).length < PACKS.length
+      ? h('p', { class: 'center small' }, h('a', { href: '#settings/packs' }, '🎁 Want more recipes? See the recipe packs')) : null);
 }
 
 async function loadSamples() {
@@ -135,7 +210,7 @@ async function saveRecipe(d) {
   if (d.auto) Object.assign(d, categorize(d, n.per));
   const rec = { id: d.id || db.newId(), title: d.title.trim() || 'Untitled recipe', servings: +d.servings || 1, minutes: +d.minutes || null, ingredients: d.ingredients.filter(s => s.trim()),
     steps: d.steps.filter(s => s.trim()), notes: d.notes || '', source: d.source || '', image: d.image || null, mealTypes: d.mealTypes || [], tags: d.tags || [],
-    favourite: !!d.favourite, created: d.created || Date.now(), rawText: d.rawText || '' };
+    favourite: !!d.favourite, created: d.created || Date.now(), rawText: d.rawText || '', pack: d.pack || null };
   await db.put('recipes', rec);
   return rec;
 }
@@ -415,6 +490,7 @@ async function viewSettings() {
     !isStandalone() ? h('div', { class: 'card tip' }, h('h2', {}, '📲 Put Recipeek on your home screen'),
       h('p', {}, 'It then opens full-screen like any other app, and works without internet.'),
       h('button', { class: 'btn primary', onclick: () => showInstall({ force: true }) }, 'Show me how')) : null,
+    await packsCard(),
     h('div', { class: 'card' }, h('h2', {}, '📷 Photo AI'),
       h('p', {}, 'Fridge scanning uses a free AI that runs on your phone. It downloads once (about 150 MB, Wi-Fi recommended), then works offline.'),
       h('button', { class: 'btn', onclick: async () => {
@@ -446,5 +522,18 @@ async function viewSettings() {
 // ---------- start ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-render();
-offerInstall();
+(async () => {
+  // A link like .../recipeek/#unlock=RPK-XXXX-XXXX-XXXX unlocks straight away (used by the QR code in the PDF).
+  const link = location.hash.match(/^#unlock=([A-Za-z0-9-]+)/);
+  if (link) history.replaceState(null, '', location.pathname + location.search);
+  await loadUnlock().catch(() => {});
+  if (link) {
+    try {
+      const r = await redeem(link[1]);
+      if (r && r.type === 'pack') toast(`${r.pack.name}: ${await addPackRecipes(r.pack, r.recipes)} recipes added`);
+      else if (r) toast('Welcome to Recipeek!');
+    } catch (e) { toast(e.message); }
+  }
+  await render();
+  offerInstall();
+})();

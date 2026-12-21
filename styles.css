@@ -88,5 +88,15 @@ details summary { cursor: pointer; color: var(--green); font-weight: 600; font-s
 .tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 8px 0 6px; font-size: .72rem; color: var(--muted); text-decoration: none; font-weight: 600; }
 .tabs a.on { color: var(--green); }
 .tabs .ti { font-size: 1.3rem; line-height: 1.2; }
+/* unlock screen and recipe packs */
+.lock { max-width: 440px; margin: 0 auto; padding-top: calc(8vh + env(safe-area-inset-top)); text-align: center; }
+.lock img { border-radius: 20px; }
+.lock h1 { margin: 10px 0 6px; }
+.lock .card { text-align: left; }
+.code-row { display: flex; gap: 8px; align-items: center; }
+.code-row .code-input { flex: 1; margin: 0; min-width: 0; font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: .04em; text-transform: uppercase; }
+.pack { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); }
+.pack p { margin: 2px 0 0; }
+.pack .btn { flex: none; }
 .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); background: var(--ink); color: var(--bg); padding: 10px 18px; border-radius: 999px; opacity: 0; transition: .25s; z-index: 20; font-weight: 600; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }

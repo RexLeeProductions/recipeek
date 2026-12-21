@@ -34,7 +34,7 @@ let deferredPrompt = null;
 
 const ua = navigator.userAgent;
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-const isIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const isIOS =/iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isAndroid = /android/i.test(ua);
 const inApp = /FBAN|FBAV|Instagram|Line\/|Snapchat|musical_ly|BytedanceWebview|TikTok|Pinterest|LinkedInApp|Twitter|GSA\//i.test(ua);
 const iosBrowser = /CriOS/.test(ua) ? 'Chrome' : /EdgiOS/.test(ua) ? 'Edge' : /FxiOS/.test(ua) ? 'Firefox' : 'Safari';
