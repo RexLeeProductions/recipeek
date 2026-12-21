@@ -3,7 +3,9 @@
 // Each recipe pack file is encrypted (AES-GCM) with a key made from its own code, so a pack can't be read
 // without buying it. Codes are made by tools/make_codes.py and kept in tools/PRIVATE_codes.json (never upload).
 import * as db from './db.js';
-import { APP_HASHES, PACK_HASHES, BUNDLE_HASHES } from './codes.js';
+// Read as a namespace so an older cached codes.js (missing a newer list) can't stop the app from loading.
+import * as CODES from './codes.js';
+const APP_HASHES = CODES.APP_HASHES || [], PACK_HASHES = CODES.PACK_HASHES || {}, BUNDLE_HASHES = CODES.BUNDLE_HASHES || [];
 
 export const ETSY_SHOP = 'https://www.etsy.com/shop/RexLeePrintables';
 
