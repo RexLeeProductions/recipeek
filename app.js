@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { recipeNutrition, scaleLine, FOOD_BY_KEY, matchFood, FOODS } from './nutrition.js';
+import { recipeNutrition, scaleLine, FOOD_BY_KEY, matchFood, FOODS, isHeading } from './nutrition.js';
 import { parseRecipeText, categorize, MEAL_TYPES, TAGS } from './parse.js';
 import { pantryKeys, matchRecipes, buildMeals, haveFood } from './meals.js';
 import * as vision from './vision.js';
@@ -182,7 +182,7 @@ async function viewRecipes() {
     return (r.mealTypes || []).includes(state.filter) || (r.tags || []).includes(state.filter);
   });
   for (const r of shown) {
-    const n = recipeNutrition(r.ingredients, r.servings);
+    const n = recipeNutrition(r.ingredients, r.servings, r.stated);
     list.append(h('a', { class: 'rcard', href: '#recipe/' + r.id },
       r.image ? h('img', { src: imgUrl(r.image), alt: '' }) : h('div', { class: 'noimg' }, '🍽️'),
       h('div', { class: 'rbody' },
@@ -213,15 +213,15 @@ async function loadSamples() {
 
 function draftFromText(text, image) {
   const p = parseRecipeText(text);
-  return { id: null, title: p.title, servings: p.servings || 4, servingsGuessed: !p.servings, minutes: p.minutes, ingredients: p.ingredients, steps: p.steps, notes: p.notes, source: '', image, rawText: text, auto: true };
+  return { id: null, title: p.title, servings: p.servings || 4, servingsGuessed: !p.servings, minutes: p.minutes, ingredients: p.ingredients, steps: p.steps, notes: p.notes, stated: p.stated, source: '', image, rawText: text, auto: true };
 }
 
 async function saveRecipe(d) {
-  const n = recipeNutrition(d.ingredients, d.servings);
+  const n = recipeNutrition(d.ingredients, d.servings, d.stated);
   if (d.auto) Object.assign(d, categorize(d, n.per));
   const rec = { id: d.id || db.newId(), title: d.title.trim() || 'Untitled recipe', servings: +d.servings || 1, minutes: +d.minutes || null, ingredients: d.ingredients.filter(s => s.trim()),
     steps: d.steps.filter(s => s.trim()), notes: d.notes || '', source: d.source || '', image: d.image || null, mealTypes: d.mealTypes || [], tags: d.tags || [],
-    favourite: !!d.favourite, created: d.created || Date.now(), rawText: d.rawText || '', pack: d.pack || null };
+    favourite: !!d.favourite, created: d.created || Date.now(), rawText: d.rawText || '', pack: d.pack || null, stated: d.stated || null };
   await db.put('recipes', rec);
   return rec;
 }
@@ -229,9 +229,10 @@ async function saveRecipe(d) {
 function nutritionCard(n, servingsLabel) {
   const cell = (v, unit, label) => h('div', { class: 'ncell' }, h('b', {}, r0(v) + unit), h('span', {}, label));
   return h('div', { class: 'card nutri' },
-    h('div', { class: 'nhead' }, h('div', {}, h('div', { class: 'kcal' }, r0(n.per.kcal)), h('span', { class: 'muted' }, 'calories ' + servingsLabel))),
+    h('div', { class: 'nhead' }, h('div', {}, h('div', { class: 'kcal' }, r0(n.per.kcal)), h('span', { class: 'muted' }, 'calories ' + servingsLabel + (n.stated ? ', as the recipe says' : '')))),
     h('div', { class: 'ngrid' }, cell(n.per.p, ' g', 'protein'), cell(n.per.c, ' g', 'carbs'), cell(n.per.f, ' g', 'fat'), cell(n.per.fib, ' g', 'fibre')),
-    h('p', { class: 'small muted' }, n.of ? `Counted ${n.counted} of ${n.of} ingredients.` + (n.counted < n.of ? ' Add amounts to the others for a fuller count.' : '') : 'Add ingredient amounts to see nutrition.'),
+    n.stated ? h('p', { class: 'small muted' }, `Recipeek's own count from the ingredients: ${r0(n.own.kcal)} cal, ${r0(n.own.p)} g protein` + (n.counted < n.of ? ` (${n.counted} of ${n.of} ingredients counted).` : '.'))
+    : h('p', { class: 'small muted' }, n.of ?`Counted ${n.counted} of ${n.of} ingredients.` + (n.counted < n.of ? ' Add amounts to the others for a fuller count.' : '') : 'Add ingredient amounts to see nutrition.'),
     h('details', {}, h('summary', {}, 'How this was counted'),
       h('ul', { class: 'breakdown' }, n.parsed.map(p => {
         const f = p.food && FOOD_BY_KEY[p.food];
@@ -247,7 +248,7 @@ async function viewRecipe(id) {
   const serv = state.scale[id] || r.servings;
   const factor = serv / r.servings;
   const lines = r.ingredients.map(l => scaleLine(l, factor));
-  const n = recipeNutrition(r.ingredients, r.servings);
+  const n = recipeNutrition(r.ingredients, r.servings, r.stated);
   const pantry = await db.all('pantry');
   const assume = await db.getSetting('assumeStaples', true);
   const keys = pantryKeys(pantry, assume);
@@ -267,6 +268,7 @@ async function viewRecipe(id) {
       h('div', { class: 'row between' }, h('h2', {}, 'Ingredients'),
         h('div', { class: 'stepper' }, h('button', { onclick: () => setServ(serv - 1), 'aria-label': 'Fewer servings' }, '−'), h('span', {}, `${serv} serving${serv > 1 ? 's' : ''}`), h('button', { onclick: () => setServ(serv + 1), 'aria-label': 'More servings' }, '+'))),
       h('ul', { class: 'ings' }, lines.map((l, i) => {
+        if (isHeading(r.ingredients[i])) return h('li', { class: 'ing-head' }, r.ingredients[i]); // "Dressing:"
         const f = matchFood(r.ingredients[i]);
         const have = f && haveFood(f.key, keys);
         return h('li', {}, h('label', {}, h('input', { type: 'checkbox' }), h('span', {}, l)), have ? h('span', { class: 'have', title: 'In your kitchen' }, '✓ have') : null);
@@ -323,12 +325,16 @@ async function viewEdit(id) {
   };
   const lines = () => f.ings.value.split('\n');
   const preview = h('div');
+  // the recipe gave its own calories: use them unless the cook switches to Recipeek's count
+  const useStated = h('input', { type: 'checkbox', checked: !!d.stated });
+  const statedBox = d.stated ? h('label', { class: 'field check' }, useStated, ` Use the calories the recipe gives (${d.stated.kcal} cal${d.stated.p != null ? `, ${d.stated.p} g protein` : ''} per serving)`) : null;
+  useStated.addEventListener('change', () => update());
   const cats = new Set([...(d.mealTypes || []), ...(d.tags || [])]);
   let touched = !d.auto;
   const catBox = h('div', { class: 'chips' });
   const drawCats = () => catBox.replaceChildren(...[...MEAL_TYPES, ...TAGS].map(c => h('button', { type: 'button', class: 'chip' + (cats.has(c) ? ' on' : ''), onclick: () => { touched = true; cats.has(c) ? cats.delete(c) : cats.add(c); drawCats(); } }, c)));
   const update = () => {
-    const n = recipeNutrition(lines(), +f.servings.value || 1);
+    const n = recipeNutrition(lines(), +f.servings.value || 1, useStated.checked ? d.stated : null);
     preview.replaceChildren(nutritionCard(n, 'per serving'));
     if (!touched) { const c = categorize({ title: f.title.value, ingredients: lines(), minutes: +f.minutes.value, notes: f.notes.value }, n.per); cats.clear(); [...c.mealTypes, ...c.tags].forEach(x => cats.add(x)); drawCats(); }
   };
@@ -341,7 +347,7 @@ async function viewEdit(id) {
 
   const save = async () => {
     const out = { ...d, title: f.title.value, servings: +f.servings.value || 1, minutes: +f.minutes.value || null, source: f.source.value.trim(), ingredients: lines(),
-      steps: f.steps.value.split('\n'), notes: f.notes.value, mealTypes: MEAL_TYPES.filter(c => cats.has(c)), tags: TAGS.filter(c => cats.has(c)), auto: false };
+      steps: f.steps.value.split('\n'), notes: f.notes.value, stated: useStated.checked ? d.stated : null, mealTypes: MEAL_TYPES.filter(c => cats.has(c)), tags: TAGS.filter(c => cats.has(c)), auto: false };
     const rec = await saveRecipe(out);
     state.draft = null;
     toast('Saved');
@@ -354,6 +360,7 @@ async function viewEdit(id) {
     h('label', { class: 'field' }, 'Name', f.title),
     h('div', { class: 'row gap' }, h('label', { class: 'field' }, 'Servings' + (d.servingsGuessed ? ' (guessed, please check)' : ''), f.servings), h('label', { class: 'field' }, 'Total time (min)', f.minutes)),
     h('label', { class: 'field' }, 'Ingredients', f.ings),
+    statedBox,
     preview,
     h('label', { class: 'field' }, 'Steps', f.steps),
     h('div', { class: 'field' }, 'Categories (picked for you; tap to change)', catBox),

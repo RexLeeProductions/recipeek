@@ -330,14 +330,29 @@ export function totals(parsed) {
 }
 
 /** Nutrition per serving with how many lines were counted. */
-export function recipeNutrition(lines, servings) {
-  const parsed = lines.filter(l => l.trim()).map(parseIngredient);
+/** A sub-heading inside an ingredient list, like "Dressing:". */
+export const isHeading = l => /^[^\d]{2,40}:\s*$/.test(l.trim());
+
+/**
+ * Nutrition per serving with how many lines were counted.
+ * stated: the numbers the recipe itself gives per serving ({kcal, p, c, f, fib}); when given, they are shown
+ * instead of Recipeek's own count (kept in .own), and any number the recipe leaves out comes from the count.
+ */
+export function recipeNutrition(lines, servings, stated = null) {
+  const parsed = lines.filter(l => l.trim() && !isHeading(l)).map(parseIngredient);
   const t = totals(parsed);
   const n = Math.max(1, +servings || 1);
   const per = {};
   for (const k in t) per[k] = t[k] / n;
   const countable = parsed.filter(p => p.note !== 'to taste' && !(p.food && FOOD_BY_KEY[p.food].kcal === 0));
-  return { parsed, total: t, per, counted: countable.filter(p => p.counted).length, of: countable.length };
+  const out = { parsed, total: t, per, counted: countable.filter(p => p.counted).length, of: countable.length };
+  if (stated && stated.kcal) {
+    out.own = { ...per };
+    out.per = { ...per };
+    for (const k of ['kcal', 'p', 'c', 'f', 'fib']) if (stated[k] != null) out.per[k] = stated[k];
+    out.stated = stated;
+  }
+  return out;
 }
 
 // ---------- scaling ----------

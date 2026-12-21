@@ -82,10 +82,24 @@ function splitList(text) {
   return out;
 }
 
+/** The calories and macros the recipe gives itself ("330 kcal | 50g protein | 22g carbs"), per serving, or null. */
+export function readStated(raw) {
+  const t = raw.replace(/\s+/g, ' ');
+  const num = re => { const m = t.match(re); return m ? +(m[1] || m[2]) : null; };
+  const kcal = num(/\b(\d{2,4})\s*(?:kcals?|calories|cals?)\b|\bcalories\s*:?\s*(\d{2,4})\b/i);
+  if (!kcal || kcal > 3000) return null;
+  const s = { kcal,
+    p: num(/\b(\d{1,3})\s*g\s*(?:of\s+)?protein\b|\bprotein\s*:?\s*(\d{1,3})\s*g/i),
+    c: num(/\b(\d{1,3})\s*g\s*(?:net\s+)?carb(?:s|ohydrates?)?\b|\bcarb(?:s|ohydrates?)?\s*:?\s*(\d{1,3})\s*g/i),
+    f: num(/\b(\d{1,3})\s*g\s*fats?\b|\bfats?\s*:?\s*(\d{1,3})\s*g/i),
+    fib: num(/\b(\d{1,3})\s*g\s*fib(?:re|er)\b|\bfib(?:re|er)\s*:?\s*(\d{1,3})\s*g/i) };
+  return s;
+}
+
 export function parseRecipeText(raw) {
   const lines = raw.split(/\r?\n/).map(clean).filter(l => l.length > 1 && !isJunk(l) && !DATE.test(l) && !NOISE.some(r => r.test(l))
     && !((l.match(/#\w+/g) || []).length >= 2 && (l.match(/#\w+/g) || []).length * 2 >= l.split(/\s+/).length)); // hashtag lines
-  let mode = null, title = '', servings = null, minutes = null;
+  let mode = null, title = '', servings = null, minutes = null, numbered = false;
   const ings = [], steps = [], notes = [];
 
   for (const line of lines) {
@@ -103,18 +117,21 @@ export function parseRecipeText(raw) {
       if (n && servings == null) servings = +(n[1] || n[3]);
       // lines guessed as ingredients before the real heading were picture noise or the caption
       if (mode == null && ings.length) { notes.push(...ings.filter(matchFood)); ings.length = 0; }
+      if (mode === 'ing' && ings.length && /^\W*for the/i.test(line)) ings.push(line.replace(/^\W+/, '').replace(/\s*:?\s*$/, ':')); // "For the sauce:"
       mode = 'ing'; continue;
     }
-    if (mode === 'ing' && SUB_HEAD.test(line)) continue;
-    if (MACROS.test(line)) { mode = 'notes'; notes.push(line.replace(/\s*·\s*/g, ' | ')); continue; }
-    if (mode === 'notes') { notes.push(line); continue; }
+    // keep sub-headings in the list, as the recipe has them
+    if (mode === 'ing' && SUB_HEAD.test(line)) { ings.push(line.replace(/^\W+/, '').replace(/\s*:?\s*$/, ':')); continue; }
+    // the recipe's own macros are shown as its calories (see readStated), not repeated in the notes
+    if (MACROS.test(line)) { mode = 'notes'; continue; }
+    if (mode === 'notes' && !STEP_HEAD.test(line) && !ING_INLINE.test(line)) { if (!/\b(kcal|calories)\b.*\bprotein\b/i.test(line)) notes.push(line); continue; }
     if (STEP_HEAD.test(line)) { mode = 'step'; continue; }
     let m = line.match(ING_INLINE);
     if (m) { mode = 'ing'; ings.push(...splitList(m[2])); continue; }
     m = line.match(STEP_INLINE);
     if (m) { mode = 'step'; steps.push(m[3]); continue; }
     if (sv && line.length < 40) continue;
-    if ((tm || tm2) && line.length < 50) continue;
+    if (tm && line.length < 50) continue; // "Prep time: 10 min" is a field, not a note; "Done in 5 minutes." stays in the text
 
     if (mode === 'ing') {
       if (looksStep(line) && !looksIngredient(line)) { mode = 'step'; }
@@ -128,7 +145,9 @@ export function parseRecipeText(raw) {
     }
     if (mode === 'step') {
       const s = line.replace(STEP_NUM, '').replace(BULLET, '');
-      const newStep = STEP_NUM.test(line) || BULLET.test(line) || !steps.length || /[.!)]$/.test(steps[steps.length - 1]);
+      // numbered steps: only a new number starts a new step, so a step wrapped over several lines stays whole
+      if (STEP_NUM.test(line)) numbered = true;
+      const newStep = STEP_NUM.test(line) || !steps.length || (!numbered && (BULLET.test(line) || /[.!)]$/.test(steps[steps.length - 1])));
       if (newStep) steps.push(s); else steps[steps.length - 1] += ' ' + s;
       continue;
     }
@@ -139,7 +158,11 @@ export function parseRecipeText(raw) {
     notes.push(line);
   }
   if (!title) title = guessTitle(ings) || 'New recipe';
-  return { title: titleCase(title), ingredients: ings.map(s => s.trim()).filter(Boolean), steps: steps.map(s => s.trim()).filter(Boolean), servings, minutes, notes: notes.join('\n') };
+  // notes as the recipe wrote them: lines that were only wrapped by the screen are joined back into sentences.
+  // Lines that are mostly not words are what the reader made of the photo or the buttons, so they are left out.
+  const wordy = l => { const w = l.split(/\s+/); return w.filter(x => /^[^a-z]*[a-z'’]*[aeiouy][a-z'’]*[^a-z]*$/i.test(x) && x.replace(/[^a-z]/gi, '').length >= 3).length / w.length > 0.55; };
+  const noteText = notes.filter(wordy).reduce((acc, l) => (acc && !/[.!?:)]$/.test(acc) ? acc + ' ' + l : acc + (acc ? '\n' : '') + l), '');
+  return { title: titleCase(title), ingredients: ings.map(s => s.trim()).filter(Boolean), steps: steps.map(s => s.trim()).filter(Boolean), servings, minutes, notes: noteText, stated: readStated(raw) };
 }
 
 function guessTitle(ings) {

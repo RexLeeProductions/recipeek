@@ -3,6 +3,13 @@
 // Brand-new users don't see it (nothing is "new" to them); the latest version is just remembered.
 export const CHANGES = [
   {
+    version: '1.3', date: 'December 2026',
+    items: [
+      'Recipes are copied as the post writes them: headings like "Dressing:" stay in the ingredient list, and each numbered step stays whole.',
+      'When a recipe gives its own calories and macros, Recipeek shows those, with its own count underneath. You can switch back on the Check & save screen.',
+    ],
+  },
+  {
     version: '1.2', date: 'December 2026',
     items: [
       'Dark-mode screenshots read much better: no more stray symbols or picture noise in the ingredients.',
