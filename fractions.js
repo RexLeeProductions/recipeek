@@ -5,7 +5,7 @@
 const FONTS = ['system-ui', '-apple-system, BlinkMacSystemFont, sans-serif', 'Roboto, sans-serif', 'Helvetica, Arial, sans-serif',
   'Arial', 'Segoe UI', 'Verdana', 'Georgia', 'Times New Roman', 'Trebuchet MS', 'Tahoma', 'Courier New'];
 const FR = { '½': '1/2', '¼': '1/4', '¾': '3/4', '⅓': '1/3', '⅔': '2/3', '⅛': '1/8' };
-const GLYPHS = [...'0123456789', ...Object.keys(FR), '/', '•'];
+const GLYPHS = [...'0123456789', ...Object.keys(FR), '/', '•', '(', ')'];
 const N = 32; // shapes are compared on a 32 x 32 grid
 
 /** Shape of the ink inside columns [cx0, cx1] of a grey image (1 = ink): centred 32x32 grid, width/height, top/bottom. */
@@ -94,7 +94,7 @@ export function readAmount(canvas, box, digitH) {
     const s = shape(ink, w, h, a, b);
     if (!s || s.height < h * 0.12) continue; // speck
     const [[g, score]] = matchGlyph(s, digitH);
-    if (g === '•') continue;
+    if (g === '•' || g === '(' || g === ')') continue;
     worst = Math.min(worst, score);
     if (FR[g]) { text += (text && !text.endsWith(' ') ? ' ' : '') + FR[g]; hasGlyph = true; }
     else text += g;
@@ -115,11 +115,26 @@ const CLEAN = /^(\d+|\d+\/\d+|\d+\.\d+)$/;
  * lines: [{ words: [{ text, bbox }] }] from the text reader; canvas: the picture it read.
  * Returns the text, one line per line.
  */
+const isUnit = t => UNIT.test(t.replace(/[^a-z0]/gi, ''));
+const GLUED = /^\(?\d+([.,]\d+)?(g|kg|ml|oz|lbs?|tbsps?|tsps?)\)?,?$/i; // "50g", "1tbsp"
+// a word the reader may have made from a fraction: "%", "¥z", "Ya", "V2", "(¥"
+const SUSPECT = /^\(?([%¥½¼¾⅓⅔⅛]|[%¥][a-z0-9]?|[VvYy][a-z0-9]|\d?[%¥\/][a-z0-9]?)\)?$/;
+
 export function fixAmounts(lines, canvas) {
   const out = [];
   for (const line of lines) {
     const words = line.words.map(w => ({ text: w.text, bbox: w.bbox }));
-    const ui = words.findIndex((w, i) => i <= 4 && UNIT.test(w.text.replace(/[^a-z0]/gi, '')));
+    const ui = words.findIndex((w, i) => i <= 4 && isUnit(w.text) && !GLUED.test(w.text));
+    // amounts with no cup or spoon after them ("¼ apple") and fractions in brackets ("50g (⅓ cup)")
+    const odd = words.findIndex((w, i) => i <= 4 && SUSPECT.test(w.text));
+    if (odd >= 0 && !(ui > 0 && odd < ui)) {
+      const digitH = (words[odd + 1] || words[odd]).bbox.y1 - (words[odd + 1] || words[odd]).bbox.y0;
+      const w = words[odd], open = w.text.startsWith('(') ? '(' : '';
+      const r = readAmount(canvas, w.bbox, digitH);
+      if (r && r.text && r.score > 0.4) words[odd] = { ...w, text: open + r.text + (w.text.endsWith(')') ? ')' : '') };
+      else if (!/\d/.test(w.text)) words[odd] = { ...w, text: open }; // could not read it: leave the amount for the cook to fill in
+      if (!(ui > 0)) { out.push(words.map(x => x.text).filter(Boolean).join(' ')); continue; }
+    }
     if (ui > 0) {
       // digit height on this line: the tallest word before the unit is a fair guide
       const digitH = Math.max(...words.slice(0, ui).map(w => w.bbox.y1 - w.bbox.y0), (words[ui].bbox.y1 - words[ui].bbox.y0) * 0.9);
@@ -128,7 +143,8 @@ export function fixAmounts(lines, canvas) {
         const w = words[i];
         const r = readAmount(canvas, w.bbox, digitH);
         if (r && r.text === '') { if (!/\d/.test(w.text)) continue; } // a bullet
-        if (r && r.text && (r.hasGlyph || !CLEAN.test(w.text) || r.text === w.text) && r.score > 0.4) amount.push(r.text);
+        if (GLUED.test(w.text)) amount.push(w.text); // "50g": already right
+        else if (r && r.text && (r.hasGlyph || !CLEAN.test(w.text) || r.text === w.text) && r.score > 0.4) amount.push((w.text.startsWith('(') ? '(' : '') + r.text);
         else if (/\d/.test(w.text) || w.text.length >= 2) amount.push(w.text); // keep what the reader said; the text clean-up may still fix it
       }
       // the reader sometimes skips a fraction: look in the gap before the unit

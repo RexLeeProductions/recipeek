@@ -89,6 +89,7 @@ canned tomatoes|diced tomatoes|crushed tomatoes|tinned tomatoes|whole tomatoes;s
 tomato paste;sauce;82;4.3;19;0.5;4.1;262;0
 tomato sauce|marinara|marinara sauce|pasta sauce|passata;sauce;50;1.4;8;1.5;2;250;0;680
 cucumber|cucumbers;veg;15;0.7;3.6;0.1;0.5;120;300
+pickle|pickles|gherkin|gherkins|dill pickle|dill pickles|cornichons;veg;12;0.5;2.3;0.2;1.2;150;35
 zucchini|courgette;veg;17;1.2;3.1;0.3;1;124;200
 mushrooms|mushroom|cremini mushrooms|button mushrooms;veg;22;3.1;3.3;0.3;1;70;18
 cauliflower|cauliflower florets;veg;25;1.9;5;0.3;2;107;575
@@ -173,6 +174,7 @@ salad dressing|dressing|vinaigrette|ranch|caesar dressing;sauce;300;0.5;10;28;0;
 teriyaki sauce|teriyaki|hoisin sauce|hoisin|oyster sauce;sauce;150;2.5;30;0.5;1;290;0
 worcestershire sauce;sauce;78;0;19;0;0;275;0
 water|ice|ice cubes|cold water|warm water|hot water;liquid;0;0;0;0;0;240;0
+pickle brine|pickle juice|brine;liquid;0;0;0;0;0;240;0
 coffee|espresso|brewed coffee;liquid;1;0.1;0;0;0;240;0
 `;
 
@@ -257,7 +259,7 @@ function readUnit(rest) {
  */
 export function parseIngredient(line) {
   const text = line.trim();
-  let s = text.replace(/^[\s•●○◦▪▫■□▢☐✓✔✅➡️→\-–—*·»«›>]+/u, '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim();
+  let s = text.replace(/^([\s•●○◦▪▫■□▢☐✓✔✅➡️→\-–—*·»«›>]|\+(?=\s))+/u, '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim();
   let [qty, rest] = readQty(s);
   let pack = null; // "1 (14 oz) can" -> 14 oz each
   const pm = rest.match(/^\(\s*(\d+(?:[.,]\d+)?)\s*(oz|g|ml|lb|grams?|ounces?)\s*\)\s*/i);
@@ -268,10 +270,14 @@ export function parseIngredient(line) {
     const [u2, a2] = readUnit(after);
     if (u2) { unit = u2; after = a2; }
   }
-  const food = matchFood(after) || matchFood(s);
+  // "tuna in spring water", "beans in brine": the food is the first part, not what it is packed in
+  const packedIn = x => x.replace(/\b(packed )?in (spring |olive |sunflower )?(water|oil|brine|juice|syrup)\b/gi, '');
+  const food = matchFood(packedIn(after)) || matchFood(packedIn(s));
+  // a plain count far too big for pieces ("150 Greek yogurt"): the "g" was lost, so it is grams
+  if (food && !unit && !pack && qty > 25) unit = 'g';
   const r = { text, qty, unit, food: food ? food.key : null, grams: 0, counted: false };
   if (!food) return r;
-  if (/to taste|for serving|for garnish|optional|as needed|for frying|to serve/i.test(text) && qty == null) { r.note = 'to taste'; return r; }
+  if (qty == null && (food.group === 'spice' || /to taste|for serving|for garnish|optional|as needed|for frying|to serve|squeeze of|splash of|juice of|drizzle of/i.test(text))) { r.note = 'to taste'; return r; }
   if (food.can && /drained|rinsed/i.test(text) && (pack || unit === 'can')) { pack = null; unit = 'can'; } // count the drained weight, not the liquid
   const g = gramsFor(qty, unit, food, size, pack);
   if (g == null) return r;

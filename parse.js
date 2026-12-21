@@ -8,13 +8,20 @@ const NOISE = [
   /^[\d:]+\s*(am|pm)?$/i, /^\W*$/, /\bad\b.*\bsponsored\b/i, /^(\d+(\.\d+)?[km]?\s*){1,4}$/i, /link in (my )?bio/i,
   /^#\w+(\s+#\w+)*$/, /\bsave (this|for later)\b/i, /\bcomment\b.*\bbelow\b/i, /\btag a friend\b/i,
 ];
-const ING_HEAD = /^(\W*)(ingredients?|what you('| wi)?ll need|you will need|you('| wi)?ll need|shopping list|for the [a-z ]+)\s*:?\s*$/i;
+const ING_HEAD = /^(\W*)(ingredients?|what you('| wi)?ll need|you will need|you('| wi)?ll need|shopping list|for the [a-z ]+)\s*(\(([^)]*)\))?\s*:?\s*$/i;
+// "Dressing:", "For the sauce:" inside the ingredient list
+const SUB_HEAD = /^(\W*)(dressing|sauce|marinade|toppings?|glaze|filling|garnish|frosting|icing|crust|base|seasoning|spice mix|slaw)\s*:?\s*$/i;
+const MACROS = /^(\W*)(macros?|nutrition( facts| info)?|per (serving|bowl|portion))\b/i;
+const DATE = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(,?\s+\d{4})?$/i;
+/** Text the reader made out of a photo or an icon: no real word in it. */
+const isJunk = l => !/[a-z]{3,}/i.test(l);
+const looksTitle = l => { const w = l.split(/\s+/); return w.filter(x => /^[a-z'’&-]{3,}[,!]?$/i.test(x)).length / w.length >= 0.6; };
 const ING_INLINE = /^(\W*)ingredients?\s*:\s*(.+)$/i;
 const STEP_HEAD = /^(\W*)(instructions?|method|directions?|steps?|how to( make( it)?)?|preparation|to make|recipe)\s*:?\s*$/i;
 const STEP_INLINE = /^(\W*)(instructions?|method|directions?|steps?)\s*:\s*(.+)$/i;
 const VERBS = /^(preheat|heat|add|mix|stir|cook|bake|combine|place|serve|whisk|pour|season|top|transfer|remove|blend|chop|slice|bring|simmer|let|cut|toss|drizzle|sprinkle|fold|roll|spread|line|grease|in a|in the|meanwhile|once|when|after|then|finally|boil|drain|fry|saute|sauté|roast|grill|air fry|microwave|marinate|garnish|enjoy|store|refrigerate|chill|freeze|divide|assemble|layer|scoop|shape|form|beat|cream|knead|dice|mince|peel|wash|rinse|pat|melt|reduce|return|set aside|flip|cover|uncover)\b/i;
 const STEP_NUM = /^\s*(step\s*)?\d{1,2}\s*[.):-]\s+/i;
-const BULLET = /^[\s•●○◦▪▫■□▢☐✓✔✅\-–—*·»«›>]+/u;
+const BULLET = /^([\s•●○◦▪▫■□▢☐✓✔✅\-–—*·»«›>]|\+(?=\s))+/u;
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu;
 
 // Fractions as the text reader tends to misread them, written back as plain "1/2".
@@ -33,6 +40,17 @@ export function fixFractions(line) {
   s = s.replace(new RegExp(start + '(\\d)([1-7])\\/([2-8])' + VOL, 'g'), (m, pre, w, a, b) => (+a < +b ? `${pre}${w} ${a}/${b}` : m));
   // slash read as 1, l, I or |: "112 cup" -> "1/2 cup", "314 tsp" -> "3/4 tsp"
   s = s.replace(new RegExp(start + '([123])[1lI|]([2348])' + VOL, 'gi'), (m, pre, a, b) => (+a < +b ? pre + a + '/' + b : m));
+  return fixGrams(s);
+}
+
+/** "g" read as "9": "509 (1/3 cup) edamame" -> "50g ...", "1509 Greek yogurt" -> "150g ...". Also "tin/can" and "(Soz)". */
+function fixGrams(s) {
+  s = s.replace(/^(\W*)(\d{1,3})9(?=\s*\()/, '$1$2g'); // grams with a cup measure after them
+  s = s.replace(/^(\W*)(\d{2,3})9(?=\s+[a-z])/i, '$1$2g'); // three or four digits ending in 9, then a food: grams
+  s = s.replace(/tin\s*[f\/|l1I]\s*can\b/gi, 'can').replace(/(\d)\s*(tin|can)\b/gi, '$1 $2');
+  s = s.replace(/\(\s*[S$]\s*(oz|g)\s*\)/g, '(5 $1)');
+  // a cup measure in brackets after grams, garbled ("(%s cup)", "(¥z cup)"): the grams are what count, so drop it
+  s = s.replace(/^(\W*\d+(?:[.,]\d+)?\s*(?:g|ml)\b)\s*\(([^)]*)\)/i, (m, g, inner) => (/^\s*(\d+\s+)?\d+(\/\d+)?\s*(cups?|tbsps?|tsps?)\s*$/i.test(inner) ? m : g));
   return s;
 }
 
@@ -65,7 +83,8 @@ function splitList(text) {
 }
 
 export function parseRecipeText(raw) {
-  const lines = raw.split(/\r?\n/).map(clean).filter(l => l.length > 1 && !NOISE.some(r => r.test(l)));
+  const lines = raw.split(/\r?\n/).map(clean).filter(l => l.length > 1 && !isJunk(l) && !DATE.test(l) && !NOISE.some(r => r.test(l))
+    && !((l.match(/#\w+/g) || []).length >= 2 && (l.match(/#\w+/g) || []).length * 2 >= l.split(/\s+/).length)); // hashtag lines
   let mode = null, title = '', servings = null, minutes = null;
   const ings = [], steps = [], notes = [];
 
@@ -77,7 +96,18 @@ export function parseRecipeText(raw) {
     const tm2 = !tm && minutes == null && line.length < 45 && !mode && line.match(/\b(\d+)\s*(minutes|mins?)\b/i);
     if (tm2) minutes = +tm2[1];
 
-    if (ING_HEAD.test(line)) { mode = 'ing'; continue; }
+    const ih = line.match(ING_HEAD);
+    if (ih) {
+      // "Ingredients (1 bowl):" or "(serves 4)": the number is the servings
+      const n = ih[6] && ih[6].match(/(\d+)\s*(bowls?|servings?|portions?|people|plates?|wraps?|jars?)|serves\s*(\d+)/i);
+      if (n && servings == null) servings = +(n[1] || n[3]);
+      // lines guessed as ingredients before the real heading were picture noise or the caption
+      if (mode == null && ings.length) { notes.push(...ings.filter(matchFood)); ings.length = 0; }
+      mode = 'ing'; continue;
+    }
+    if (mode === 'ing' && SUB_HEAD.test(line)) continue;
+    if (MACROS.test(line)) { mode = 'notes'; notes.push(line.replace(/\s*·\s*/g, ' | ')); continue; }
+    if (mode === 'notes') { notes.push(line); continue; }
     if (STEP_HEAD.test(line)) { mode = 'step'; continue; }
     let m = line.match(ING_INLINE);
     if (m) { mode = 'ing'; ings.push(...splitList(m[2])); continue; }
@@ -105,7 +135,7 @@ export function parseRecipeText(raw) {
     // no heading seen yet: guess
     if (looksIngredient(line)) { ings.push(line.replace(BULLET, '')); continue; }
     if (STEP_NUM.test(line) || (VERBS.test(line) && line.length > 25)) { steps.push(line.replace(STEP_NUM, '')); mode = steps.length ? 'step' : mode; continue; }
-    if (!title && line.length <= 70 && /\s/.test(line) && !/[.?!]$/.test(line) && !/\d{3,}/.test(line)) { title = line.replace(/^[^a-z0-9]+/i, ''); continue; }
+    if (!title && line.length <= 70 && /\s/.test(line) && !/[.?!]$/.test(line) && !/\d{3,}/.test(line) && looksTitle(line)) { title = line.replace(/^[^a-z0-9]+/i, ''); continue; }
     notes.push(line);
   }
   if (!title) title = guessTitle(ings) || 'New recipe';

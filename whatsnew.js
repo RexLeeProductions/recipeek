@@ -3,6 +3,15 @@
 // Brand-new users don't see it (nothing is "new" to them); the latest version is just remembered.
 export const CHANGES = [
   {
+    version: '1.2', date: 'December 2026',
+    items: [
+      'Dark-mode screenshots read much better: no more stray symbols or picture noise in the ingredients.',
+      'Amounts like "50g" are no longer misread as "509", and ¼ or ½ before a food ("¼ apple") is read too.',
+      'Servings are picked up from lines like "Ingredients (1 bowl)", and the post\'s own macros go into Notes.',
+      'Tuna "in spring water" counts as tuna, and pickles, gherkins and pickle brine are now counted.',
+    ],
+  },
+  {
     version: '1.1', date: 'December 2026',
     items: [
       'Recipe packs: add 15 ready-made recipes at a time, with calories and protein already counted (Settings → Recipe packs).',
