@@ -546,11 +546,9 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
     } catch (e) { toast(e.message); }
   }
   await render();
-  // keep the logo screen up for about 1.6 s from launch, then fade it out
-  await new Promise(r => setTimeout(r, Math.max(0, 1600 - performance.now())));
-  const splash = $('#splash');
-  if (splash) { splash.classList.add('hide'); setTimeout(() => splash.remove(), 500); }
-  await new Promise(r => setTimeout(r, 500));
+  // the logo screen fades out by itself (CSS in index.html); wait for it, then take it away
+  await new Promise(r => setTimeout(r, Math.max(0, 2100 - performance.now())));
+  $('#splash')?.remove();
   // people who used Recipeek before this update get the "What's new" card; new users don't
   const existing = (await db.all('recipes').catch(() => [])).length > 0;
   if (isUnlocked()) { if (maybeShowWhatsNew(existing)) return; } // skip the home-screen guide this time
