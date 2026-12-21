@@ -19,7 +19,8 @@ const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, 
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
 /** "rpk 7k4m-q2xd" -> "RPK7K4MQ2XD" */
-export const normalize = code => String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// Codes never use 0 or 1, so a typed zero or one must mean the letter O or I (in "PRO", "AIR").
+export const normalize = code => String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/0/g, 'O').replace(/1/g, 'I');
 export const fingerprint = async code => hex(await crypto.subtle.digest('SHA-256', te.encode('recipeek-v1:' + normalize(code))));
 
 let unlocked = localStorage.getItem(LOCAL_KEY) === '1';

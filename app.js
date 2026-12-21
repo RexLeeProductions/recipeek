@@ -92,7 +92,7 @@ function codeBox(onDone) {
     btn.disabled = true; out.className = 'small muted'; out.textContent = 'Checking…';
     try {
       const r = await redeem(input.value);
-      if (!r) { out.className = 'small warn'; out.textContent = 'That code didn’t work. Check it against the PDF from your Etsy download (letters and numbers only, no O, I or L).'; }
+      if (!r) { out.className = 'small warn'; out.textContent = 'That code didn’t work. Check it against the PDF from your Etsy download.'; }
       else {
         if (r.type === 'pack') { const n = await addPackRecipes(r.pack, r.recipes); toast(`${r.pack.name}: ${n} recipes added`); }
         out.textContent = '';
