@@ -94,7 +94,7 @@ function codeBox(onDone) {
       const r = await redeem(input.value);
       if (!r) { out.className = 'small warn'; out.textContent = 'That code didn’t work. Check it against the PDF from your Etsy download.'; }
       else {
-        if (r.type === 'pack') { const n = await addPackRecipes(r.pack, r.recipes); toast(`${r.pack.name}: ${n} recipes added`); }
+        if (r.type === 'packs') toast(await addPacks(r.packs));
         out.textContent = '';
         input.value = '';
         await onDone(r);
@@ -103,6 +103,13 @@ function codeBox(onDone) {
     btn.disabled = false;
   }
   return h('div', {}, h('div', { class: 'code-row' }, input, btn), out);
+}
+
+/** Add every pack a code opened; returns the message to show. */
+async function addPacks(list) {
+  let n = 0;
+  for (const { pack, recipes } of list) n += await addPackRecipes(pack, recipes);
+  return list.length === 1 ? `${list[0].pack.name}: ${n} recipes added` : `${list.length} recipe packs: ${n} recipes added`;
 }
 
 async function addPackRecipes(pack, texts) {
@@ -136,7 +143,7 @@ function viewLock() {
 async function packsCard() {
   const owned = await ownedPacks();
   return h('div', { class: 'card', id: 'packs' }, h('h2', {}, '🎁 Recipe packs'),
-    h('p', { class: 'small muted' }, 'Ready-made recipes with calories and protein already counted. Buy a pack on Etsy, then enter its code below.'),
+    h('p', { class: 'small muted' }, 'Ready-made recipes with calories and protein already counted. Buy a pack on Etsy (or all 3 together for less), then enter its code below.'),
     PACKS.map(p => h('div', { class: 'pack' },
       h('div', {}, h('strong', {}, p.emoji + ' ' + p.name), h('p', { class: 'small muted' }, p.blurb)),
       owned[p.id]
@@ -530,7 +537,7 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
   if (link) {
     try {
       const r = await redeem(link[1]);
-      if (r && r.type === 'pack') toast(`${r.pack.name}: ${await addPackRecipes(r.pack, r.recipes)} recipes added`);
+      if (r && r.type === 'packs') toast(await addPacks(r.packs));
       else if (r) toast('Welcome to Recipeek!');
     } catch (e) { toast(e.message); }
   }

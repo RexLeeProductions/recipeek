@@ -11,3 +11,4 @@ export const PACK_HASHES = {
     "63e6aaa467ddde55efa3dd23f5c3ed6c8f80aab4517709149f4cc395f1be3d89"
   ]
 };
+export const BUNDLE_HASHES = ["62413070fff83d7912b7877b2167172f85b54004cf243a025d192e7aa246961f"];

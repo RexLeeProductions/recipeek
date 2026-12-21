@@ -3,7 +3,7 @@
 // Each recipe pack file is encrypted (AES-GCM) with a key made from its own code, so a pack can't be read
 // without buying it. Codes are made by tools/make_codes.py and kept in tools/PRIVATE_codes.json (never upload).
 import * as db from './db.js';
-import { APP_HASHES, PACK_HASHES } from './codes.js';
+import { APP_HASHES, PACK_HASHES, BUNDLE_HASHES } from './codes.js';
 
 export const ETSY_SHOP = 'https://www.etsy.com/shop/RexLeePrintables';
 
@@ -56,7 +56,8 @@ async function openPack(id, code) {
 
 /**
  * Try a code typed by the user.
- * Returns { type: 'app' } or { type: 'pack', pack, recipes } or null when the code is wrong.
+ * Returns { type: 'app' }, { type: 'packs', packs: [{ pack, recipes }] } (one pack, or all of them for the bundle code),
+ * or null when the code is wrong.
  */
 export async function redeem(code) {
   const n = normalize(code);
@@ -68,13 +69,14 @@ export async function redeem(code) {
     unlocked = true;
     return { type: 'app' };
   }
-  const pack = PACKS.find(p => (PACK_HASHES[p.id] || []).includes(fp));
-  if (!pack) return null;
-  const recipes = await openPack(pack.id, n);
+  const packs = (BUNDLE_HASHES || []).includes(fp) ? PACKS : PACKS.filter(p => (PACK_HASHES[p.id] || []).includes(fp));
+  if (!packs.length) return null;
+  const out = [];
+  for (const pack of packs) out.push({ pack, recipes: await openPack(pack.id, n) });
   const owned = await ownedPacks();
-  owned[pack.id] = n;
+  for (const { pack } of out) owned[pack.id] = n;
   await db.setSetting('packs', owned);
-  return { type: 'pack', pack, recipes };
+  return { type: 'packs', packs: out };
 }
 
 /** Recipes of a pack the user already owns (to add them again after erasing). */
