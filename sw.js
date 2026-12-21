@@ -1,8 +1,8 @@
 // Keeps Recipeek working offline. AI model files are cached by the AI libraries themselves.
-const VERSION = 'recipeek-v3';
+const VERSION = 'recipeek-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
   'app.js', 'db.js', 'nutrition.js', 'parse.js', 'meals.js', 'vision.js', 'samples.js', 'fractions.js', 'install.js',
-  'unlock.js', 'codes.js'];
+  'unlock.js', 'codes.js', 'whatsnew.js'];
 const CDN = ['cdn.jsdelivr.net', 'tessdata.projectnaptha.com'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));

@@ -5,6 +5,7 @@ import { pantryKeys, matchRecipes, buildMeals, haveFood } from './meals.js';
 import * as vision from './vision.js';
 import { SAMPLES } from './samples.js';
 import { showInstall, offerInstall, isStandalone, isIOS } from './install.js';
+import { maybeShowWhatsNew, showWhatsNew, CHANGES, CURRENT } from './whatsnew.js';
 import { isUnlocked, loadUnlock, redeem, ownedPacks, packRecipes, PACKS, ETSY_SHOP } from './unlock.js';
 
 // ---------- tiny DOM helper (all text goes in as text, never as HTML) ----------
@@ -133,7 +134,10 @@ function viewLock() {
     iphoneBrowser ? h('div', { class: 'card tip small' }, h('strong', {}, 'On iPhone: '), 'put Recipeek on your home screen first, then open it from the icon and enter your code there. Safari and the home-screen app keep separate data.',
       h('div', {}, h('button', { class: 'btn small', style: 'margin-top:8px', onclick: () => showInstall({ force: true }) }, 'Show me how'))) : null,
     h('div', { class: 'card' }, codeBox(async r => {
-      if (r.type === 'app') { toast('Welcome to Recipeek!'); render(); }
+      if (r.type === 'app') {
+        toast('Welcome to Recipeek!'); await render();
+        maybeShowWhatsNew((await db.all('recipes')).length > 0); // earlier users see what changed
+      }
       else toast('Recipe pack saved. Now enter your Recipeek code (it starts with RPK).');
     })),
     h('p', { class: 'small muted' }, 'Lost your code? On Etsy, open Purchases and download the files again.'),
@@ -159,7 +163,7 @@ async function packsCard() {
 }
 
 function header(title, ...right) {
-  return h('header', { class: 'top' }, h('h1', {}, title), h('div', { class: 'top-right' }, ...right,
+  return h('header', { class: 'top' }, h('div', { class: 'brand' }, h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, title)), h('div', { class: 'top-right' }, ...right,
     h('a', { href: '#settings', class: 'icon-btn', 'aria-label': 'Settings' }, '⚙️')));
 }
 
@@ -523,7 +527,7 @@ async function viewSettings() {
       h('p', { class: 'small muted' }, 'Nutrition is estimated from average values for each ingredient and is a guide, not medical advice.')),
     h('div', { class: 'card' }, h('h2', {}, 'Start over'),
       h('button', { class: 'btn danger', onclick: async () => { if (confirm('Erase all recipes, kitchen items and lists from this phone? Save a backup first if you want to keep them.')) { for (const s of ['recipes', 'pantry', 'shopping']) await db.clear(s); toast('Erased'); location.hash = '#recipes'; } } }, 'Erase everything')),
-    h('p', { class: 'center small muted' }, 'Recipeek 1.0'));
+    h('p', { class: 'center small muted' }, `Recipeek ${CURRENT} · `, h('a', { href: '#settings', onclick: e => { e.preventDefault(); showWhatsNew(CHANGES); } }, 'What’s new')));
 }
 
 // ---------- start ----------
@@ -542,5 +546,14 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
     } catch (e) { toast(e.message); }
   }
   await render();
+  // keep the logo screen up for about 1.6 s from launch, then fade it out
+  await new Promise(r => setTimeout(r, Math.max(0, 1600 - performance.now())));
+  const splash = $('#splash');
+  if (splash) { splash.classList.add('hide'); setTimeout(() => splash.remove(), 500); }
+  await new Promise(r => setTimeout(r, 500));
+  // people who used Recipeek before this update get the "What's new" card; new users don't
+  const existing = (await db.all('recipes').catch(() => [])).length > 0;
+  if (isUnlocked()) { if (maybeShowWhatsNew(existing)) return; } // skip the home-screen guide this time
+  else if (!existing) maybeShowWhatsNew(false); // a brand-new buyer: remember the version quietly
   offerInstall();
 })();

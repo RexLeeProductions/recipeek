@@ -88,6 +88,34 @@ details summary { cursor: pointer; color: var(--green); font-weight: 600; font-s
 .tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 8px 0 6px; font-size: .72rem; color: var(--muted); text-decoration: none; font-weight: 600; }
 .tabs a.on { color: var(--green); }
 .tabs .ti { font-size: 1.3rem; line-height: 1.2; }
+/* opening logo screen */
+#splash { position: fixed; inset: 0; z-index: 50; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; transition: opacity .45s ease; }
+#splash img { width: 112px; height: 112px; border-radius: 26px; box-shadow: 0 8px 28px rgba(47,107,79,.25); animation: splash-pop .6s ease-out both; }
+#splash .name { font-size: 2rem; font-weight: 800; color: var(--green); letter-spacing: -.5px; animation: splash-up .6s .15s ease-out both; }
+#splash .tag { color: var(--muted); font-size: .95rem; animation: splash-up .6s .3s ease-out both; }
+#splash.hide { opacity: 0; pointer-events: none; }
+@keyframes splash-pop { from { transform: scale(.7); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes splash-up { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* logo in the header */
+.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.brand img { width: 32px; height: 32px; border-radius: 8px; flex: none; }
+
+/* what's new */
+.wn-sheet { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.wn-back { position: absolute; inset: 0; background: rgba(0,0,0,.45); opacity: 0; transition: opacity .25s; }
+.wn-panel { position: relative; width: 100%; max-width: 460px; max-height: 85vh; overflow-y: auto; background: var(--card); border-radius: 20px; padding: 20px 18px 16px; transform: scale(.94); opacity: 0; transition: .25s ease-out; }
+.wn-sheet.show .wn-back { opacity: 1; }
+.wn-sheet.show .wn-panel { transform: none; opacity: 1; }
+.wn-head { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.wn-head img { border-radius: 12px; flex: none; }
+.wn-head h2, .wn-head p { margin: 0; }
+.wn-ver { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+.wn-ver h3 { margin: 0 0 4px; }
+.wn-ver ul { margin: 0; padding-left: 20px; }
+.wn-ver li { margin: 4px 0; }
+.wn-panel .btn.wide { margin: 14px 0 0; }
+
 /* unlock screen and recipe packs */
 .lock { max-width: 440px; margin: 0 auto; padding-top: calc(8vh + env(safe-area-inset-top)); text-align: center; }
 .lock img { border-radius: 20px; }
