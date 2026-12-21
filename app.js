@@ -4,6 +4,7 @@ import { parseRecipeText, categorize, MEAL_TYPES, TAGS } from './parse.js';
 import { pantryKeys, matchRecipes, buildMeals, haveFood } from './meals.js';
 import * as vision from './vision.js';
 import { SAMPLES } from './samples.js';
+import { showInstall, offerInstall, isStandalone } from './install.js';
 
 // ---------- tiny DOM helper (all text goes in as text, never as HTML) ----------
 function h(tag, attrs, ...kids) {
@@ -410,12 +411,10 @@ async function viewList() {
 // ---------- settings ----------
 async function viewSettings() {
   const aiStatus = h('div');
-  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   return h('section', {}, h('header', { class: 'top' }, h('a', { href: '#recipes', class: 'icon-btn' }, '‹ Back'), h('h1', {}, 'Settings')),
-    !standalone ? h('div', { class: 'card tip' }, h('h2', {}, '📲 Put Recipeek on your home screen'),
-      h('p', {}, ios ? 'In Safari, tap the Share button, then "Add to Home Screen".' : 'In Chrome, tap the ⋮ menu, then "Add to Home screen" or "Install app".'),
-      h('p', { class: 'small muted' }, 'It then opens full-screen like any other app, and works without internet.')) : null,
+    !isStandalone() ? h('div', { class: 'card tip' }, h('h2', {}, '📲 Put Recipeek on your home screen'),
+      h('p', {}, 'It then opens full-screen like any other app, and works without internet.'),
+      h('button', { class: 'btn primary', onclick: () => showInstall({ force: true }) }, 'Show me how')) : null,
     h('div', { class: 'card' }, h('h2', {}, '📷 Photo AI'),
       h('p', {}, 'Fridge scanning uses a free AI that runs on your phone. It downloads once (about 150 MB, Wi-Fi recommended), then works offline.'),
       h('button', { class: 'btn', onclick: async () => {
@@ -448,3 +447,4 @@ async function viewSettings() {
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 render();
+offerInstall();
