@@ -355,6 +355,26 @@ export function recipeNutrition(lines, servings, stated = null) {
   return out;
 }
 
+/**
+ * Calories and protein for a screenshot recipe (version 1.4). The picture is the recipe, so the numbers come from, in order:
+ * what the cook typed (stated.src 'you'), what the post says (stated), or Recipeek's own count of the text it read in the
+ * background, which is only used when enough of it was understood to be believable. Returns null when there is nothing to show.
+ */
+export function shotNumbers(r) {
+  const s = r.stated;
+  if (s && s.kcal) return { kcal: s.kcal, p: s.p, c: s.c, f: s.f, fib: s.fib, src: s.src === 'you' ? 'you' : 'post' };
+  const n = recipeNutrition(r.ingredients || [], r.servings, null);
+  if (n.counted >= 3 && n.counted >= n.of * 0.6 && n.per.kcal > 20 && n.per.kcal < 2500) return { kcal: n.per.kcal, p: n.per.p, c: n.per.c, f: n.per.f, fib: n.per.fib, src: 'estimate' };
+  return null;
+}
+
+/** {kcal, p} per serving for any saved recipe, or null: used by the recipe list and the meal suggestions. */
+export function perServing(r) {
+  if (r.images && r.images.length) { const s = shotNumbers(r); return s ? { kcal: s.kcal, p: s.p == null ? null : s.p } : null; }
+  const n = recipeNutrition(r.ingredients || [], r.servings, r.stated);
+  return n.of || n.stated ? { kcal: n.per.kcal, p: n.per.p } : null;
+}
+
 // ---------- scaling ----------
 const FRACS = [[0, ''], [1 / 8, '1/8'], [1 / 4, '1/4'], [1 / 3, '1/3'], [1 / 2, '1/2'], [2 / 3, '2/3'], [3 / 4, '3/4'], [1, '']];
 export function niceNumber(x) {

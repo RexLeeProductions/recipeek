@@ -1,7 +1,17 @@
-// "What's new" pop-up. To announce an update, add an entry at the TOP of CHANGES with a higher version.
+﻿// "What's new" pop-up. To announce an update, add an entry at the TOP of CHANGES with a higher version.
 // The first time someone opens Recipeek after that update, they see every entry newer than the last one they saw.
 // Brand-new users don't see it (nothing is "new" to them); the latest version is just remembered.
 export const CHANGES = [
+  {
+    version: '1.4', date: 'December 2026',
+    items: [
+      'Your screenshot is now the recipe. It is saved at a readable size, shown full width, and you can tap it to zoom. A recipe can have several screenshots.',
+      'One page per recipe: screenshots, calories and protein, then My notes, which starts empty for your own notes. You can fix the name, categories, servings, calories and protein.',
+      'Pasted or typed recipes are shown exactly as you wrote them.',
+      'Meals: tap Suggest breakfast, lunch, dinner or a snack, or type what you feel like (like "healthy 5-minute breakfast"). Recipeek checks your saved recipes and its own ideas against what is in My Kitchen.',
+      'My Kitchen is now just your food list, and the photo scan is gone (it could freeze the app). Your saved recipes and backups all still work.',
+    ],
+  },
   {
     version: '1.3', date: 'December 2026',
     items: [
@@ -64,3 +74,4 @@ export function showWhatsNew(list = CHANGES.slice(0, 1)) {
   document.body.append(sheet);
   requestAnimationFrame(() => sheet.classList.add('show'));
 }
+

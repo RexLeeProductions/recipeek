@@ -1,5 +1,5 @@
-// Keeps Recipeek working offline. AI model files are cached by the AI libraries themselves.
-const VERSION = 'recipeek-v5';
+﻿// Keeps Recipeek working offline. AI model files are cached by the AI libraries themselves.
+const VERSION = 'recipeek-v6';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
   'app.js', 'db.js', 'nutrition.js', 'parse.js', 'meals.js', 'vision.js', 'samples.js', 'fractions.js', 'install.js',
   'unlock.js', 'codes.js', 'whatsnew.js'];
@@ -19,3 +19,4 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(r => { if (r.ok) { const copy = r.clone(); caches.open(VERSION + '-lib').then(c => c.put(e.request, copy)); } return r; })));
   }
 });
+

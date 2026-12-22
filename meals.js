@@ -1,5 +1,5 @@
-// Build healthy meal ideas from what is in the fridge and pantry.
-import { FOOD_BY_KEY, matchFood, parseIngredient } from './nutrition.js';
+﻿// Build healthy meal ideas from what is in the fridge and pantry.
+import { FOOD_BY_KEY, matchFood, parseIngredient, perServing } from './nutrition.js';
 
 export const STAPLES = ['salt', 'black pepper', 'olive oil', 'cumin', 'garlic', 'water'];
 
@@ -102,7 +102,7 @@ function allowed(spec, food) {
 function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
 /** Make healthy meal ideas from pantry keys. */
-export function buildMeals(keys, { type = 'All', seed = 1, count = 12 } = {}) {
+export function buildMeals(keys, { type = 'All', seed = 1, count = 12, perTpl = 2, prefer = null } = {}) {
   const foods = [...keys].map(k => FOOD_BY_KEY[k]).filter(Boolean);
   const rand = rng(seed);
   const ideas = [];
@@ -112,7 +112,8 @@ export function buildMeals(keys, { type = 'All', seed = 1, count = 12 } = {}) {
       const pick = {}, used = new Set();
       let ok = true;
       for (const [label, spec, grams, req, sizes] of tpl.slots) {
-        const opts = foods.filter(f => allowed(spec, f) && !used.has(f.key));
+        let opts = foods.filter(f => allowed(spec, f) && !used.has(f.key));
+        if (prefer && prefer.size) { const pf = opts.filter(f => prefer.has(f.key)); if (pf.length) opts = pf; } // foods the cook asked for come first
         if (!opts.length) { if (req) { ok = false; break; } continue; }
         const f = opts[Math.floor(rand() * opts.length)];
         used.add(f.key);
@@ -126,7 +127,7 @@ export function buildMeals(keys, { type = 'All', seed = 1, count = 12 } = {}) {
   ideas.forEach(i => { i.rank = i.score + rand() * 1.2; });
   ideas.sort((a, b) => b.rank - a.rank);
   const per = {}, out = [];
-  for (const i of ideas) { per[i.tpl] = (per[i.tpl] || 0) + 1; if (per[i.tpl] <= 2) out.push(i); if (out.length >= count) break; }
+  for (const i of ideas) { per[i.tpl] = (per[i.tpl] || 0) + 1; if (per[i.tpl] <= perTpl) out.push(i); if (out.length >= count) break; }
   return out;
 }
 
@@ -168,7 +169,7 @@ function makeIdea(tpl, pick) {
   score += Math.min(vegG, 200) / 200 * 2;
   score -= Math.max(0, t.f - 30) / 10;
   const title = fillText(tpl.name, pick).replace(/^./, c => c.toUpperCase());
-  return { tpl: tpl.id, type: tpl.type, title, minutes: tpl.minutes, servings: 1, ingredients, steps, per: t, score, health: healthLabel(t, vegG) };
+  return { tpl: tpl.id, type: tpl.type, title, minutes: tpl.minutes, servings: 1, ingredients, steps, per: t, score, health: healthLabel(t, vegG), foodKeys: Object.values(pick).map(x => x.food.key), meatFree: Object.values(pick).every(x => !['meat', 'fish'].includes(x.food.group)) };
 }
 
 function healthLabel(t, vegG) {
@@ -195,4 +196,120 @@ export function formatAmount(food, grams) {
   }
   if (food.group === 'liquid' || food.key === 'milk') return `${Math.round(grams / 10) * 10} ml ${food.name}`;
   return `${Math.round(grams / 5) * 5} g ${food.name}`;
+}
+
+
+// ---------- "suggest me something": plain-words requests, no AI service ----------
+const TYPE_WORDS = [
+  ['Breakfast', /\b(breakfasts?|brunch)\b/], ['Lunch', /\blunch(es)?\b/], ['Dinner', /\b(dinners?|suppers?|evening meal)\b/],
+  ['Snack', /\b(snacks?|nibbles?)\b/], ['Dessert', /\b(desserts?|something sweet|sweet treat)\b/], ['Drink', /\b(drinks?|smoothies?)\b/],
+];
+const STOP = new Set(('a an the some something anything any with using use and or for me my i we want need please suggest suggestion suggestions give show find make cook can could would like ' +
+  'idea ideas meal meals food foods recipe recipes that is are to of in on from have got has what whats should eat eating try something-with im dish dishes option options').split(' '));
+
+/** Turn a request like "a healthy 5-minute breakfast with eggs" into things the app can check. */
+export function parseRequest(text, forceType = null) {
+  let t = ' ' + String(text || '').toLowerCase().replace(/[’']/g, '').replace(/[.,;!?]/g, ' , ') + ' ';
+  const req = { text: String(text || '').trim(), type: forceType, healthy: false, maxMinutes: null, protein: false, maxKcal: null, veg: false, want: [], notes: [], unknown: [] };
+  const take = re => { const m = t.match(re); if (m) t = t.replace(re, ' '); return m; };
+  if (!req.type) for (const [ty, re] of TYPE_WORDS) { if (re.test(t)) { req.type = ty; break; } }
+  for (const [, re] of TYPE_WORDS) t = t.replace(re, ' ');
+  let m = take(/\b(?:under|within|less than|in|max(?:imum)?|up to|about|around|takes?|ready in)?\s*(\d{1,3})\s*-?\s*(?:minutes?|mins?)\b/);
+  if (m) req.maxMinutes = +m[1];
+  if (take(/\b(?:half an hour|30 ?min)\b/)) req.maxMinutes = req.maxMinutes || 30;
+  if (take(/\b(quick(?:ly)?|fast|speedy|rapid|in a hurry|short on time|no time)\b/)) req.maxMinutes = req.maxMinutes || 20;
+  if (take(/\b(easy|simple|effortless|lazy)\b/)) req.maxMinutes = req.maxMinutes || 30;
+  if (take(/\b(high|extra|lots of|loaded with|more|good source of)[- ]?protein\b|\bprotein[- ](rich|packed|heavy)\b|\bprotein\b|\bmuscle\b|\bgym\b|\bpost[- ]?workout\b/)) req.protein = true;
+  m = take(/\b(?:under|below|less than|max(?:imum)?|up to)\s*(\d{2,4})\s*(?:cal(?:orie)?s?|kcal)\b/);
+  if (m) req.maxKcal = +m[1];
+  if (take(/\b(low|few|fewer|light|lighter)[- ]?(cal(?:orie)?s?|kcal)?\b|\bdiet\b|\bslimming\b|\bweight loss\b/)) req.maxKcal = req.maxKcal || 450;
+  if (take(/\b(healthy|healthier|health|nutritious|wholesome|clean|balanced|good for me|nourishing)\b/)) req.healthy = true;
+  if (take(/\b(vegetarian|veggie|meatless|meat[- ]?free|no meat|plant[- ]?based|vegan)\b/)) { req.veg = true; if (/vegan/.test(req.text.toLowerCase())) req.notes.push('For vegan I can only check there is no meat or fish, so look at eggs and dairy yourself.'); }
+  // what is left may name foods: "with chicken and rice"
+  for (const phrase of t.split(/,|\band\b|\bwith\b|\bplus\b|\bno\b/)) {
+    const words = phrase.split(/\s+/).filter(w => w && !STOP.has(w) && !/^\d+$/.test(w));
+    if (!words.length) continue;
+    const f = matchFood(words.join(' '));
+    if (f) { if (!req.want.includes(f.key)) req.want.push(f.key); continue; }
+    for (const w of words) { const g = matchFood(w); if (g) { if (!req.want.includes(g.key)) req.want.push(g.key); } else if (w.length > 2) req.unknown.push(w); }
+  }
+  return req;
+}
+
+/** Short chips that say what was understood. */
+export function describeRequest(req) {
+  const out = [];
+  if (req.type) out.push(req.type.toLowerCase());
+  if (req.healthy) out.push('healthy');
+  if (req.maxMinutes) out.push(`${req.maxMinutes} min or less`);
+  if (req.protein) out.push('high protein');
+  if (req.maxKcal) out.push(`under ${req.maxKcal} cal`);
+  if (req.veg) out.push('no meat or fish');
+  for (const k of req.want) out.push(FOOD_BY_KEY[k].name);
+  return out;
+}
+
+const recipeKeyCache = new Map();
+/** Foods a saved recipe uses: from its ingredient lines, its title, and any text read from its screenshot. */
+function recipeKeys(r) {
+  const sig = r.id + '|' + (r.ingredients || []).length + '|' + (r.rawText || r.text || '').length + '|' + r.title;
+  const hit = recipeKeyCache.get(r.id);
+  if (hit && hit.sig === sig) return hit.keys;
+  const keys = new Set();
+  for (const l of r.ingredients || []) { const p = parseIngredient(l); if (p.food) keys.add(p.food); }
+  const lines = [r.title, ...String(r.rawText || r.text || '').split('\n').slice(0, 120)];
+  for (const l of lines) { const f = matchFood(l); if (f) keys.add(f.key); }
+  recipeKeyCache.set(r.id, { sig, keys });
+  return keys;
+}
+
+/** What a candidate meets and misses. c: {types[], minutes, kcal, p, fib, vegetarian, keys:Set}. */
+function check(c, req) {
+  const missed = [];
+  const known = v => v != null && !Number.isNaN(v);
+  if (req.type && !c.types.includes(req.type)) missed.push(`not a ${req.type.toLowerCase()} recipe`);
+  if (req.maxMinutes) { if (!known(c.minutes)) missed.push('time not known'); else if (c.minutes > req.maxMinutes) missed.push(`takes ${c.minutes} min`); }
+  if (req.protein) { const need = req.type === 'Snack' ? 12 : req.type === 'Breakfast' ? 18 : 25; if (!known(c.p)) missed.push('protein not known'); else if (c.p < need) missed.push(`only ${Math.round(c.p)} g protein`); }
+  if (req.maxKcal) { if (!known(c.kcal)) missed.push('calories not known'); else if (c.kcal > req.maxKcal) missed.push(`${Math.round(c.kcal)} cal`); }
+  if (req.healthy) {
+    if (!known(c.kcal)) missed.push('calories not known');
+    else if (c.kcal > 600 || !((known(c.p) && c.p >= 15) || (known(c.fib) && c.fib >= 5) || c.kcal <= 400)) missed.push('not very healthy by the numbers');
+  }
+  if (req.veg && c.vegetarian !== true) missed.push('may contain meat or fish');
+  for (const k of req.want) if (!haveFood(k, c.keys)) missed.push(`no ${FOOD_BY_KEY[k].name}`);
+  return missed;
+}
+
+/**
+ * Suggest meals for a request. Looks at the saved recipes and at built-in ideas made from the kitchen stock.
+ * Returns { req, recipes, ideas, closest, noStock }: recipes/ideas fit everything; closest is filled only when nothing does.
+ */
+export function suggest(req, { recipes = [], keys = new Set(), seed = 1 } = {}) {
+  const noStock = keys.size === 0 || [...keys].every(k => STAPLES.includes(k));
+  const matches = new Map(matchRecipes(recipes, keys).map(m => [m.recipe.id, m]));
+  const cands = [];
+  for (const r of recipes) {
+    const per = perServing(r), m = matches.get(r.id);
+    const c = { kind: 'recipe', recipe: r, title: r.title, types: r.mealTypes || [], minutes: r.minutes || null, kcal: per ? per.kcal : null, p: per ? per.p : null, fib: null,
+      vegetarian: (r.tags || []).includes('Vegetarian'), keys: recipeKeys(r), match: m || null, score: 0 };
+    c.missed = check(c, req);
+    if (m && !noStock) { if (m.missing.length > 1) c.missed.push(`${m.missing.length} ingredients to buy`); c.score = m.pct * 3 - m.missing.length * 0.3; }
+    else if (!noStock) c.score = 0.5; // a screenshot with no readable ingredients: kitchen can't be checked
+    cands.push(c);
+  }
+  if (!noStock && !['Dessert', 'Drink'].includes(req.type)) {
+    const seen = new Set();
+    for (let s = 0; s < 4; s++) for (const i of buildMeals(keys, { type: req.type || 'All', seed: seed * 7 + s, count: 60, perTpl: 5, prefer: new Set(req.want) })) {
+      if (seen.has(i.title)) continue; seen.add(i.title);
+      const c = { kind: 'idea', idea: i, title: i.title, types: [i.type, ...(i.type === 'Lunch' ? ['Dinner'] : i.type === 'Dinner' ? ['Lunch'] : [])], minutes: i.minutes, kcal: i.per.kcal, p: i.per.p, fib: i.per.fib,
+        vegetarian: i.meatFree, keys: new Set(i.foodKeys), score: i.score };
+      c.missed = check(c, req);
+      cands.push(c);
+    }
+  }
+  const byScore = (a, b) => b.score - a.score;
+  const fits = cands.filter(c => !c.missed.length).sort(byScore);
+  const out = { req, noStock, recipes: fits.filter(c => c.kind === 'recipe').slice(0, 5), ideas: fits.filter(c => c.kind === 'idea').slice(0, 4), closest: [] };
+  if (!fits.length) out.closest = cands.sort((a, b) => a.missed.length - b.missed.length || byScore(a, b)).slice(0, 3);
+  return out;
 }

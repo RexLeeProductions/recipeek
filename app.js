@@ -1,7 +1,7 @@
-import * as db from './db.js';
-import { recipeNutrition, scaleLine, FOOD_BY_KEY, matchFood, FOODS, isHeading } from './nutrition.js';
+﻿import * as db from './db.js';
+import { recipeNutrition, scaleLine, FOOD_BY_KEY, matchFood, FOODS, isHeading, shotNumbers, perServing } from './nutrition.js';
 import { parseRecipeText, categorize, MEAL_TYPES, TAGS } from './parse.js';
-import { pantryKeys, matchRecipes, buildMeals, haveFood } from './meals.js';
+import { pantryKeys, matchRecipes, buildMeals, haveFood, parseRequest, describeRequest, suggest } from './meals.js';
 import * as vision from './vision.js';
 import { SAMPLES } from './samples.js';
 import { showInstall, offerInstall, isStandalone, isIOS } from './install.js';
@@ -51,6 +51,53 @@ async function thumbnail(blob, max = 700) {
   return new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
 }
 
+/** A screenshot kept at a quality that is easy to read on a phone (up to 1400 px wide, 3600 px tall), as a JPEG. */
+async function shotImage(blob) {
+  const img = await createImageBitmap(blob);
+  const s = Math.min(1, 1400 / img.width, 3600 / img.height);
+  const c = h('canvas', { width: Math.max(1, Math.round(img.width * s)), height: Math.max(1, Math.round(img.height * s)) });
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(res => c.toBlob(b => res(b || blob), 'image/jpeg', 0.88));
+}
+
+/** The small picture on a recipe card: a 4:3 piece of the first screenshot, from just under its top bar. */
+async function cardThumb(blob) {
+  const img = await createImageBitmap(blob);
+  const w = 480, h43 = 360, s = w / img.width, srcH = Math.min(img.height, h43 / s);
+  const sy = Math.max(0, Math.min(img.height - srcH, img.height * 0.08));
+  const c = h('canvas', { width: w, height: Math.round(srcH * s) });
+  c.getContext('2d').drawImage(img, 0, sy, img.width, srcH, 0, 0, c.width, c.height);
+  return new Promise(res => c.toBlob(res, 'image/jpeg', 0.8));
+}
+
+/** Full-screen view of a screenshot. Tap the picture to zoom in and out; drag to look around; ✕ closes. */
+function openZoom(blobs, start = 0) {
+  document.querySelector('.zoom')?.remove();
+  let i = start, big = false;
+  const img = h('img', { alt: 'Recipe screenshot' });
+  const scroller = h('div', { class: 'zoom-scroll' }, img);
+  const count = h('span', { class: 'zoom-count' });
+  const close = () => { box.remove(); document.body.classList.remove('noscroll'); };
+  const show = n => {
+    i = (n + blobs.length) % blobs.length; big = false; img.classList.remove('big');
+    img.src = imgUrl(blobs[i]); scroller.scrollTo(0, 0);
+    count.textContent = blobs.length > 1 ? `${i + 1} of ${blobs.length}` : '';
+  };
+  img.addEventListener('click', e => {
+    big = !big; img.classList.toggle('big', big);
+    if (big) { const r = img.getBoundingClientRect(); scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) * ((e.clientX - r.left) / r.width); }
+  });
+  const box = h('div', { class: 'zoom', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Screenshot' },
+    h('div', { class: 'zoom-bar' },
+      blobs.length > 1 ? h('button', { class: 'btn small', onclick: () => show(i - 1), 'aria-label': 'Previous screenshot' }, '‹') : null, count,
+      blobs.length > 1 ? h('button', { class: 'btn small', onclick: () => show(i + 1), 'aria-label': 'Next screenshot' }, '›') : null,
+      h('span', { class: 'zoom-hint' }, 'Tap the picture to zoom'),
+      h('button', { class: 'btn small', onclick: close, 'aria-label': 'Close' }, '✕ Close')),
+    scroller);
+  document.body.append(box); document.body.classList.add('noscroll');
+  show(start);
+}
+
 function pickFiles({ multiple = false } = {}) {
   return new Promise(res => {
     const i = h('input', { type: 'file', accept: 'image/*', multiple, style: 'display:none' });
@@ -70,6 +117,7 @@ function nav() {
 
 async function render() {
   urls.forEach(URL.revokeObjectURL); urls = [];
+  document.querySelector('.zoom')?.remove(); document.body.classList.remove('noscroll');
   if (!isUnlocked()) { main.replaceChildren(viewLock()); $('#nav').replaceChildren(); return; }
   const [route, arg] = (location.hash.slice(1) || 'recipes').split('/');
   const views = { recipes: viewRecipes, recipe: viewRecipe, add: viewAdd, edit: viewEdit, pantry: viewPantry, meals: viewMeals, list: viewList, settings: viewSettings };
@@ -176,23 +224,24 @@ async function viewRecipes() {
   const list = h('div', { class: 'grid' });
   const q = state.search.toLowerCase();
   const shown = recipes.filter(r => {
-    if (q && !(r.title + ' ' + r.ingredients.join(' ')).toLowerCase().includes(q)) return false;
+    // the text read from a screenshot in the background is only for searching; it is never shown as the recipe
+    if (q && !(r.title + ' ' + r.ingredients.join(' ') + ' ' + (r.text || '') + ' ' + (r.rawText || '')).toLowerCase().includes(q)) return false;
     if (state.filter === 'All') return true;
     if (state.filter === 'Favourites') return r.favourite;
     return (r.mealTypes || []).includes(state.filter) || (r.tags || []).includes(state.filter);
   });
   for (const r of shown) {
-    const n = recipeNutrition(r.ingredients, r.servings, r.stated);
+    const n = perServing(r);
     list.append(h('a', { class: 'rcard', href: '#recipe/' + r.id },
       r.image ? h('img', { src: imgUrl(r.image), alt: '' }) : h('div', { class: 'noimg' }, '🍽️'),
       h('div', { class: 'rbody' },
         h('strong', {}, (r.favourite ? '★ ' : '') + r.title),
-        h('span', { class: 'muted small' }, n.of ? `${r0(n.per.kcal)} cal · ${r0(n.per.p)} g protein` : 'No nutrition yet'),
+        h('span', { class: 'muted small' }, n ? `${r0(n.kcal)} cal` + (n.p != null ? ` · ${r0(n.p)} g protein` : '') : 'No calories yet'),
         h('div', { class: 'chips small' }, (r.mealTypes || []).slice(0, 2).map(t => h('span', { class: 'chip' }, t))))));
   }
   const empty = !recipes.length ? h('div', { class: 'card empty' },
     h('h2', {}, 'Save your first recipe'),
-    h('p', {}, 'Take a screenshot of any recipe on Instagram, TikTok, Facebook or Pinterest, then add it here. Recipeek reads it, counts the calories and protein per serving, and files it for you.'),
+    h('p', {}, 'Take a screenshot of any recipe on Instagram, TikTok, Facebook or Pinterest, then add it here. The screenshot is your recipe: Recipeek keeps it, shows the calories and protein per serving, and files it for you.'),
     h('a', { class: 'btn primary', href: '#add' }, '➕ Add a recipe'),
     h('button', { class: 'btn', onclick: loadSamples }, 'Try 3 sample recipes')) : null;
   return h('section', {},
@@ -219,17 +268,79 @@ function draftFromText(text, image) {
 async function saveRecipe(d) {
   const n = recipeNutrition(d.ingredients, d.servings, d.stated);
   if (d.auto) Object.assign(d, categorize(d, n.per));
-  const rec = { id: d.id || db.newId(), title: d.title.trim() || 'Untitled recipe', servings: +d.servings || 1, minutes: +d.minutes || null, ingredients: d.ingredients.filter(s => s.trim()),
-    steps: d.steps.filter(s => s.trim()), notes: d.notes || '', source: d.source || '', image: d.image || null, mealTypes: d.mealTypes || [], tags: d.tags || [],
+  const rec = { id: d.id || db.newId(), title: (d.title || '').trim() || 'Untitled recipe', servings: +d.servings || 1, minutes: +d.minutes || null, ingredients: d.ingredients.filter(s => s.trim()),
+    steps: (d.steps || []).filter(s => s.trim()), notes: d.notes || '', source: d.source || '', image: d.image || null, mealTypes: d.mealTypes || [], tags: d.tags || [],
     favourite: !!d.favourite, created: d.created || Date.now(), rawText: d.rawText || '', pack: d.pack || null, stated: d.stated || null };
+  // version 1.4: the screenshots themselves (images) or the text exactly as typed or pasted (text) are the recipe
+  if (d.images && d.images.length) rec.images = d.images;
+  if (d.text != null) rec.text = d.text;
+  if (d.servingsGuessed) rec.servingsGuessed = true;
   await db.put('recipes', rec);
   return rec;
+}
+
+/** Which kind of page a saved recipe gets: its screenshots, its text as typed, or (older recipes, packs) its parts. */
+const kindOf = r => (r.images && r.images.length ? 'shots' : r.text != null ? 'text' : 'legacy');
+
+/** What the app works out from a recipe's words (for counting, searching and filing); never shown as the recipe itself. */
+function analyse(text) {
+  const p = parseRecipeText(text);
+  const servings = p.servings || 4;
+  const n = recipeNutrition(p.ingredients, servings, p.stated);
+  const c = categorize({ title: p.title, ingredients: p.ingredients, minutes: p.minutes, notes: p.notes }, n.per);
+  return { title: p.title === 'New recipe' ? '' : p.title, servings, servingsGuessed: !p.servings, minutes: p.minutes, ingredients: p.ingredients, stated: p.stated, mealTypes: c.mealTypes, tags: c.tags };
+}
+
+/** Fill in only what is still empty (the cook's own edits always win). Works on a draft and on a saved recipe alike. */
+function fillBlanks(t, a, touched) {
+  const blank = v => v == null || v === '' || (Array.isArray(v) && !v.length);
+  if (!touched.title && (blank(t.title) || t.title === 'Untitled recipe')) t.title = a.title;
+  if (!touched.servings) { t.servings = a.servings; t.servingsGuessed = a.servingsGuessed; }
+  if (!touched.minutes && blank(t.minutes)) t.minutes = a.minutes;
+  if (!touched.nums && !t.stated && a.stated) t.stated = a.stated;
+  if (!touched.cats && blank(t.mealTypes) && blank(t.tags)) { t.mealTypes = a.mealTypes; t.tags = a.tags; }
+  t.ingredients = a.ingredients;
+}
+
+/** A new recipe made from pasted or typed text, kept exactly as entered. */
+function draftFromPaste(text) {
+  const d = { kind: 'text', id: null, text, images: null, image: null, notes: '', source: '', touched: {}, listeners: new Set(), favourite: false, ingredients: [], title: '', servings: 4, minutes: null, mealTypes: [], tags: [], stated: null };
+  if (text.trim()) fillBlanks(d, analyse(text), {});
+  return d;
+}
+
+/**
+ * A new recipe made from screenshots. The pictures are the recipe. Reading the words in them happens in the background,
+ * for searching, filing and calories only; if it fails the recipe still saves.
+ */
+function draftFromShots(files, images, thumb) {
+  const d = { kind: 'shots', id: null, images, image: thumb, notes: '', source: '', touched: {}, favourite: false, ingredients: [], title: '', servings: 4, servingsGuessed: true, minutes: null, mealTypes: [], tags: [], stated: null,
+    rawText: '', ocr: 'reading', progress: 0, listeners: new Set(), savedId: null };
+  const tell = () => d.listeners.forEach(fn => { try { fn(); } catch (e) { /* the page was closed */ } });
+  d.run = async fs => {
+    d.ocr = 'reading'; tell();
+    try {
+      const text = await vision.readText(fs, p => { d.progress = p; tell(); });
+      if (!text.trim()) throw new Error('no words found');
+      d.rawText = (d.rawText ? d.rawText + '\n' : '') + text;
+      const a = analyse(d.rawText);
+      fillBlanks(d, a, d.touched);
+      d.ocr = 'done';
+      if (d.savedId) { // already saved: add what was read to the saved recipe, only where it was left empty
+        const rec = await db.get('recipes', d.savedId);
+        if (rec) { fillBlanks(rec, a, d.touched); rec.rawText = d.rawText; await db.put('recipes', rec); }
+      }
+    } catch (e) { console.warn('Reading the screenshot text did not work (the recipe still saves):', e); d.ocr = 'failed'; }
+    tell();
+  };
+  d.done = d.run(files);
+  return d;
 }
 
 function nutritionCard(n, servingsLabel) {
   const cell = (v, unit, label) => h('div', { class: 'ncell' }, h('b', {}, r0(v) + unit), h('span', {}, label));
   return h('div', { class: 'card nutri' },
-    h('div', { class: 'nhead' }, h('div', {}, h('div', { class: 'kcal' }, r0(n.per.kcal)), h('span', { class: 'muted' }, 'calories ' + servingsLabel + (n.stated ? ', as the recipe says' : '')))),
+    h('div', { class: 'nhead' }, h('div', {}, h('div', { class: 'kcal' }, r0(n.per.kcal)), h('span', { class: 'muted' }, 'calories ' + servingsLabel + (n.stated ? (n.stated.src === 'you' ? ', your numbers' : ', as the recipe says') : '')))),
     h('div', { class: 'ngrid' }, cell(n.per.p, ' g', 'protein'), cell(n.per.c, ' g', 'carbs'), cell(n.per.f, ' g', 'fat'), cell(n.per.fib, ' g', 'fibre')),
     n.stated ? h('p', { class: 'small muted' }, `Recipeek's own count from the ingredients: ${r0(n.own.kcal)} cal, ${r0(n.own.p)} g protein` + (n.counted < n.of ? ` (${n.counted} of ${n.of} ingredients counted).` : '.'))
     : h('p', { class: 'small muted' }, n.of ?`Counted ${n.counted} of ${n.of} ingredients.` + (n.counted < n.of ? ' Add amounts to the others for a fuller count.' : '') : 'Add ingredient amounts to see nutrition.'),
@@ -242,27 +353,90 @@ function nutritionCard(n, servingsLabel) {
       }))));
 }
 
+/** Notes the cook types on the recipe's own page. Saved as they leave the box. */
+function notesCard(r, title, hint) {
+  const ta = h('textarea', { rows: 3, value: r.notes || '', placeholder: hint, 'aria-label': title });
+  const saved = h('span', { class: 'small muted', role: 'status' });
+  ta.addEventListener('change', async () => { r.notes = ta.value; await db.put('recipes', r); saved.textContent = '✓ Saved'; setTimeout(() => { saved.textContent = ''; }, 1800); });
+  return h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h2', {}, title), saved), ta);
+}
+
+/** Calories and protein for a screenshot recipe: just the numbers, and where they came from. */
+function shotCard(r) {
+  const n = shotNumbers(r);
+  if (!n) return h('div', { class: 'card tip' }, h('h2', {}, 'Calories and protein'),
+    h('p', { class: 'small' }, 'Recipeek could not find calories in this screenshot. Tap Edit at the top to type them in from the post, or leave them blank.'));
+  const cell = (v, label) => v == null ? null : h('div', { class: 'ncell' }, h('b', {}, r0(v) + ' g'), h('span', {}, label));
+  const cells = [cell(n.p, 'protein'), cell(n.c, 'carbs'), cell(n.f, 'fat'), cell(n.fib, 'fibre')].filter(Boolean);
+  const why = { post: 'As the post says.', you: 'Your numbers.', estimate: `Recipeek’s estimate from the words it read in the screenshot, for ${r.servings} serving${r.servings > 1 ? 's' : ''}. Check it against the picture, and tap Edit to correct it.` }[n.src];
+  return h('div', { class: 'card nutri' },
+    h('div', { class: 'nhead' }, h('div', {}, h('div', { class: 'kcal' }, r0(n.kcal)), h('span', { class: 'muted' }, 'calories per serving'))),
+    cells.length ? h('div', { class: 'ngrid', style: `grid-template-columns: repeat(${cells.length}, 1fr)` }, cells) : null,
+    h('p', { class: 'small muted' }, why));
+}
+
+/** Add-to-shopping-list for recipes with no typed ingredient list: show what was read, let the cook untick mistakes. */
+function shoppingPicker(r, keys) {
+  const found = [];
+  for (const l of r.ingredients) {
+    const f = matchFood(l);
+    if (!f || isHeading(l) || ['spice', 'liquid'].includes(f.group) || found.some(x => x.f.key === f.key)) continue;
+    found.push({ f, line: l, have: haveFood(f.key, keys) });
+  }
+  const box = h('div');
+  const btn = h('button', { class: 'btn', onclick: () => {
+    if (!found.length) { box.replaceChildren(h('p', { class: 'small muted' }, 'Recipeek could not pick out ingredients from this screenshot. Add what you need on the List tab, looking at the picture.'), h('a', { class: 'btn small', href: '#list' }, '🛒 Open the shopping list')); return; }
+    const checks = found.map(x => ({ x, box: h('input', { type: 'checkbox', checked: !x.have }) }));
+    box.replaceChildren(h('p', { class: 'small muted' }, 'Recipeek guessed these from the screenshot. Untick anything wrong (foods you already have are unticked).'),
+      h('ul', { class: 'checklist' }, checks.map(({ x, box: b }) => h('li', {}, h('label', {}, b, h('span', {}, x.f.name), x.have ? h('span', { class: 'have' }, '✓ have') : null)))),
+      h('button', { class: 'btn primary', onclick: async () => { const pick = checks.filter(c => c.box.checked).map(c => c.x.line); await addToList(pick); toast(pick.length ? `Added ${pick.length} to your shopping list` : 'Nothing ticked'); } }, '🛒 Add ticked to list'));
+  } }, '🛒 Shopping list from this recipe');
+  return h('div', { class: 'card' }, btn, box);
+}
+
 async function viewRecipe(id) {
   const r = await db.get('recipes', id);
   if (!r) return h('p', {}, 'Recipe not found. ', h('a', { href: '#recipes' }, 'Back'));
-  const serv = state.scale[id] || r.servings;
-  const factor = serv / r.servings;
-  const lines = r.ingredients.map(l => scaleLine(l, factor));
-  const n = recipeNutrition(r.ingredients, r.servings, r.stated);
+  const kind = kindOf(r);
   const pantry = await db.all('pantry');
   const assume = await db.getSetting('assumeStaples', true);
   const keys = pantryKeys(pantry, assume);
-  const setServ = v => { state.scale[id] = Math.max(1, v); render(); };
   const missing = r.ingredients.filter(l => { const f = matchFood(l); return f && !['spice', 'liquid'].includes(f.group) && !haveFood(f.key, keys); });
+  const addMissing = missing.length ? h('button', { class: 'btn', style: 'margin-bottom:12px', onclick: async () => { await addToList(missing); toast(`Added ${missing.length} to your shopping list`); } }, `🛒 Add ${missing.length} missing to list`) : null;
+  const n = recipeNutrition(r.ingredients, r.servings, r.stated);
 
-  return h('section', { class: 'recipe' },
+  const top = [
     h('header', { class: 'top' }, h('a', { href: '#recipes', class: 'icon-btn' }, '‹ Back'), h('div', { class: 'top-right' },
       h('button', { class: 'icon-btn', 'aria-label': 'Favourite', onclick: async () => { r.favourite = !r.favourite; await db.put('recipes', r); render(); } }, r.favourite ? '★' : '☆'),
       h('a', { class: 'icon-btn', href: '#edit/' + r.id }, 'Edit'))),
-    r.image ? h('img', { class: 'hero', src: imgUrl(r.image), alt: '' }) : null,
+    kind === 'shots' ? h('div', { class: 'shots' }, r.images.map((b, i) => h('button', { class: 'shot', onclick: () => openZoom(r.images, i), 'aria-label': `Zoom screenshot ${i + 1} of ${r.images.length}` },
+      h('img', { src: imgUrl(b), alt: `Recipe screenshot ${i + 1}` }), h('span', { class: 'zoom-tag' }, '🔍 Tap to zoom')))) : (r.image ? h('img', { class: 'hero', src: imgUrl(r.image), alt: '' }) : null),
     h('h1', { class: 'rtitle' }, r.title),
     h('div', { class: 'chips' }, [...(r.mealTypes || []), ...(r.tags || [])].map(t => h('span', { class: 'chip' }, t)), r.minutes ? h('span', { class: 'chip ghost' }, `⏱ ${r.minutes} min`) : null),
     r.source ? h('p', { class: 'small muted' }, 'From: ', /^https:\/\//.test(r.source) ? h('a', { href: r.source, target: '_blank', rel: 'noopener' }, r.source) : r.source) : null,
+  ];
+  const bottom = h('div', { class: 'row gap' },
+    navigator.share ? h('button', { class: 'btn', onclick: async () => {
+      const files = kind === 'shots' ? r.images.map((b, i) => new File([b], `${r.title.replace(/[^\w ]+/g, '').trim() || 'recipe'}-${i + 1}.jpg`, { type: b.type || 'image/jpeg' })) : [];
+      const data = kind === 'shots' ? { title: r.title, files } : { title: r.title, text: kind === 'text' ? `${r.title}\n\n${r.text}` : `${r.title}\n\nIngredients:\n${r.ingredients.join('\n')}\n\nSteps:\n${r.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}` };
+      if (kind === 'shots' && !(navigator.canShare && navigator.canShare(data))) data.files = undefined;
+      navigator.share(data).catch(() => {});
+    } }, 'Share') : null,
+    h('button', { class: 'btn danger', onclick: async () => { if (confirm(`Delete "${r.title}"? This can't be undone.`)) { await db.del('recipes', r.id); location.hash = '#recipes'; } } }, 'Delete'));
+
+  if (kind === 'shots') return h('section', { class: 'recipe' }, ...top, shotCard(r), notesCard(r, 'My notes', 'Your own notes about this recipe…'), shoppingPicker(r, keys), bottom);
+
+  if (kind === 'text') return h('section', { class: 'recipe' }, ...top,
+    h('div', { class: 'card' }, h('h2', {}, 'Recipe'), h('p', { class: 'pre recipe-text' }, r.text || 'No text yet. Tap Edit to add it.')),
+    n.of || n.stated ? nutritionCard(n, 'per serving') : null,
+    notesCard(r, 'My notes', 'Your own notes about this recipe…'), addMissing, bottom);
+
+  // older recipes and recipe packs: the parts as they were saved, with all the text on this one page
+  const serv = state.scale[id] || r.servings;
+  const factor = serv / r.servings;
+  const lines = r.ingredients.map(l => scaleLine(l, factor));
+  const setServ = v => { state.scale[id] = Math.max(1, v); render(); };
+  return h('section', { class: 'recipe' }, ...top,
     nutritionCard(n, 'per serving'),
     h('div', { class: 'card' },
       h('div', { class: 'row between' }, h('h2', {}, 'Ingredients'),
@@ -273,47 +447,141 @@ async function viewRecipe(id) {
         const have = f && haveFood(f.key, keys);
         return h('li', {}, h('label', {}, h('input', { type: 'checkbox' }), h('span', {}, l)), have ? h('span', { class: 'have', title: 'In your kitchen' }, '✓ have') : null);
       })),
-      missing.length ? h('button', { class: 'btn', onclick: async () => { await addToList(missing); toast(`Added ${missing.length} to your shopping list`); } }, `🛒 Add ${missing.length} missing to list`) : null),
+      addMissing),
     r.steps.length ? h('div', { class: 'card' }, h('h2', {}, 'Steps'),
       h('ol', { class: 'steps' }, r.steps.map(s => h('li', { onclick: e => e.currentTarget.classList.toggle('done') }, s)))) : null,
     r.notes ? h('div', { class: 'card' }, h('h2', {}, 'Notes'), h('p', { class: 'pre' }, r.notes)) : null,
-    h('div', { class: 'row gap' },
-      navigator.share ? h('button', { class: 'btn', onclick: () => navigator.share({ title: r.title, text: `${r.title}\n\nIngredients:\n${lines.join('\n')}\n\nSteps:\n${r.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}` }).catch(() => {}) }, 'Share') : null,
-      h('button', { class: 'btn danger', onclick: async () => { if (confirm(`Delete "${r.title}"? This can't be undone.`)) { await db.del('recipes', r.id); location.hash = '#recipes'; } } }, 'Delete')));
+    r.rawText && !r.pack ? h('details', { class: 'card' }, h('summary', {}, 'All the text that was read from the screenshot'), h('p', { class: 'pre small' }, r.rawText)) : null,
+    bottom);
 }
-
 // ---------- add ----------
 async function viewAdd() {
   const status = h('div');
   const fromShots = async () => {
     const files = await pickFiles({ multiple: true });
     if (!files.length) return;
-    const pb = progressBox('Starting…'); status.replaceChildren(pb.box);
+    status.replaceChildren(h('p', { class: 'card muted', role: 'status' }, 'Saving your screenshot' + (files.length > 1 ? 's' : '') + '…'));
     try {
-      const text = await vision.readText(files, pb.set);
-      if (!text.trim()) throw new Error('No words found in that picture.');
-      state.draft = draftFromText(text, await thumbnail(files[0]));
+      const images = [];
+      for (const f of files) images.push(await shotImage(f));
+      state.draft = draftFromShots(files, images, await cardThumb(images[0]));
       location.hash = '#edit/new';
-    } catch (e) { status.replaceChildren(h('p', { class: 'card warn' }, 'Could not read that: ' + e.message + ' Check you are online the first time, or paste the text instead.')); }
+    } catch (e) { status.replaceChildren(h('p', { class: 'card warn' }, 'Could not open that picture: ' + e.message + ' Try another screenshot.')); }
   };
   const ta = h('textarea', { rows: 7, placeholder: 'Paste a caption, a recipe website, or any recipe text…' });
   return h('section', {}, header('Add a recipe'),
     h('div', { class: 'card big-choice' },
       h('h2', {}, '📸 From screenshots'),
-      h('p', { class: 'muted' }, 'Pick one or more screenshots of the same recipe (a recipe split over 3 pictures is fine). The reading happens on your phone. Nothing is uploaded.'),
+      h('p', { class: 'muted' }, 'Pick one or more screenshots of the same recipe (a recipe split over 3 pictures is fine). The screenshots are your recipe: you read them right in the app, and tap to zoom. Nothing is uploaded.'),
       h('button', { class: 'btn primary', onclick: fromShots }, 'Choose screenshots'), status),
     h('div', { class: 'card' }, h('h2', {}, '📋 Paste text'), ta,
-      h('button', { class: 'btn', onclick: () => { if (!ta.value.trim()) return toast('Paste some recipe text first'); state.draft = draftFromText(ta.value, null); location.hash = '#edit/new'; } }, 'Read this recipe')),
+      h('button', { class: 'btn', onclick: () => { if (!ta.value.trim()) return toast('Paste some recipe text first'); state.draft = draftFromPaste(ta.value); location.hash = '#edit/new'; } }, 'Use this recipe')),
     h('div', { class: 'card' }, h('h2', {}, '✏️ Type it in'),
-      h('button', { class: 'btn', onclick: () => { state.draft = { title: '', servings: 4, minutes: null, ingredients: [], steps: [], notes: '', source: '', image: null, auto: true }; location.hash = '#edit/new'; } }, 'Start a blank recipe')));
+      h('button', { class: 'btn', onclick: () => { state.draft = draftFromPaste(''); location.hash = '#edit/new'; } }, 'Start a blank recipe')));
 }
 
 // ---------- edit ----------
 async function viewEdit(id) {
-  let d;
-  if (id === 'new') { d = state.draft; if (!d) { location.hash = '#add'; return h('div'); } }
-  else { const r = await db.get('recipes', id); if (!r) return h('p', {}, 'Not found'); d = { ...r, auto: false }; }
+  if (id === 'new') { const d = state.draft; if (!d) { location.hash = '#add'; return h('div'); } return viewEditNew(d, true); }
+  const r = await db.get('recipes', id);
+  if (!r) return h('p', {}, 'Not found');
+  if (kindOf(r) === 'legacy') return viewEditLegacy(r);
+  return viewEditNew({ ...r, kind: kindOf(r), touched: { title: true, servings: true, minutes: true, cats: true }, ocr: null, listeners: new Set() }, false);
+}
 
+/** Check & save / Edit for a screenshot recipe or a text recipe. */
+function viewEditNew(d, isNew) {
+  const T = d.touched, shots = d.kind === 'shots', born = performance.now();
+  const num = (v) => { const x = parseFloat(v); return Number.isFinite(x) && x >= 0 ? x : null; };
+  const f = {
+    title: h('input', { value: d.title || '', placeholder: 'Recipe name' }),
+    servings: h('input', { type: 'number', min: 1, value: d.servings || 4, inputmode: 'numeric' }),
+    minutes: h('input', { type: 'number', min: 0, value: d.minutes || '', placeholder: 'min', inputmode: 'numeric' }),
+    kcal: h('input', { type: 'number', min: 0, inputmode: 'numeric', placeholder: 'e.g. 350' }),
+    protein: h('input', { type: 'number', min: 0, inputmode: 'numeric', placeholder: 'e.g. 30' }),
+    source: h('input', { value: d.source || '', placeholder: 'Link or @account (optional)' }),
+    text: h('textarea', { rows: 12, value: d.text || '', placeholder: 'Paste or type the whole recipe here. It is kept exactly as you write it.' }),
+  };
+  const numbers = () => {
+    if (shots) return shotNumbers(d);
+    const n = recipeNutrition(d.ingredients || [], d.servings, d.stated);
+    return n.of || n.stated ? { kcal: n.per.kcal, p: n.per.p } : null;
+  };
+  const cats = new Set([...(d.mealTypes || []), ...(d.tags || [])]);
+  const catBox = h('div', { class: 'chips' });
+  const drawCats = () => catBox.replaceChildren(...[...MEAL_TYPES, ...TAGS].map(c => h('button', { type: 'button', class: 'chip' + (cats.has(c) ? ' on' : ''), onclick: () => { T.cats = true; cats.has(c) ? cats.delete(c) : cats.add(c); drawCats(); } }, c)));
+  const statusBox = h('div', { role: 'status' });
+  const hint = h('p', { class: 'small muted' });
+  const servLabel = h('span', {}, 'Servings');
+  const set = (el, v) => { if (document.activeElement !== el) el.value = v == null ? '' : v; };
+  const syncForm = () => {
+    if (!f.title.isConnected && performance.now() - born > 1500) { d.listeners.delete(syncForm); return; } // the page was left
+    set(f.title, d.title); if (!T.servings) set(f.servings, d.servings); set(f.minutes, d.minutes);
+    servLabel.textContent = 'Servings' + (d.servingsGuessed && !T.servings ? ' (guessed, please check)' : '');
+    if (!T.nums) { const n = numbers(); set(f.kcal, n ? r0(n.kcal) : ''); set(f.protein, n && n.p != null ? r0(n.p) : ''); }
+    if (!T.cats) { cats.clear(); [...(d.mealTypes || []), ...(d.tags || [])].forEach(x => cats.add(x)); drawCats(); }
+    if (shots && isNew) {
+      if (d.ocr === 'reading') statusBox.replaceChildren(h('div', { class: 'card tip small' }, `Reading the words in your screenshot in the background${d.progress ? ' (' + Math.round(d.progress * 100) + '%)' : ''}. It helps with search, categories and calories. You can save now.`));
+      else if (d.ocr === 'done') statusBox.replaceChildren(h('div', { class: 'card tip small' }, '✓ Words read. The name, categories and calories below were filled in only where you had typed nothing. Please check them against the picture.'));
+      else if (d.ocr === 'failed') statusBox.replaceChildren(h('div', { class: 'card tip small' }, 'Recipeek could not read words from this screenshot. That is fine: the screenshot is your recipe. Type a name (and the calories, if the post gives them) and save.'));
+    }
+    const n = numbers();
+    hint.textContent = shots ? (T.nums ? 'These are your numbers.' : n ? (n.src === 'post' ? 'Read from the post. Change them if they are wrong.' : n.src === 'estimate' ? 'Recipeek’s estimate from the words it read. Change them if you know better.' : '') : 'Type them in if the post gives them. You can leave them blank.') : (T.nums ? 'These are your numbers.' : 'Counted from the amounts in the recipe. Change them if you know better.');
+  };
+  f.title.addEventListener('input', () => { T.title = true; d.title = f.title.value; });
+  f.servings.addEventListener('input', () => { T.servings = true; d.servings = Math.max(1, +f.servings.value || 1); d.servingsGuessed = false; syncForm(); });
+  f.minutes.addEventListener('input', () => { T.minutes = true; d.minutes = +f.minutes.value || null; });
+  [f.kcal, f.protein].forEach(el => el.addEventListener('input', () => { T.nums = true; syncForm(); }));
+  let timer;
+  f.text.addEventListener('input', () => { d.text = f.text.value; clearTimeout(timer); timer = setTimeout(() => { fillBlanks(d, analyse(d.text), T); syncForm(); }, 400); });
+  d.listeners.add(syncForm);
+
+  // the screenshots, with a way to add or remove one
+  const strip = h('div', { class: 'shot-strip' });
+  const drawStrip = () => strip.replaceChildren(...d.images.map((b, i) => h('div', { class: 'thumb' }, h('img', { src: imgUrl(b), alt: `Screenshot ${i + 1}` }),
+    d.images.length > 1 ? h('button', { type: 'button', class: 'x', 'aria-label': `Remove screenshot ${i + 1}`, onclick: () => { d.images.splice(i, 1); drawStrip(); } }, '×') : null)),
+    h('button', { type: 'button', class: 'btn small', onclick: async () => {
+      const files = await pickFiles({ multiple: true });
+      if (!files.length) return;
+      for (const x of files) d.images.push(await shotImage(x));
+      drawStrip();
+      if (d.run) d.run(files);
+      else vision.readText(files).then(t => { d.rawText = (d.rawText || '') + '\n' + t; d.ingredients = analyse(d.rawText).ingredients; }).catch(() => {}); // search text only
+    } }, '+ Add another screenshot'));
+  if (shots) drawStrip();
+
+  const save = async () => {
+    const k = num(f.kcal.value), p = num(f.protein.value), o = d.stated;
+    let stated = d.stated;
+    if (T.nums) {
+      if (!k) stated = null;
+      else if (o && o.kcal === k && (o.p ?? null) === p) stated = o;
+      else stated = { kcal: k, p, c: o && o.kcal === k ? o.c : null, f: o && o.kcal === k ? o.f : null, fib: o && o.kcal === k ? o.fib : null, src: 'you' };
+    }
+    const out = { ...d, title: f.title.value, servings: +f.servings.value || 1, minutes: +f.minutes.value || null, source: f.source.value.trim(), stated,
+      text: shots ? undefined : f.text.value, mealTypes: MEAL_TYPES.filter(c => cats.has(c)), tags: TAGS.filter(c => cats.has(c)), auto: false, steps: [], notes: d.notes || '' };
+    if (shots) out.image = await cardThumb(d.images[0]);
+    const rec = await saveRecipe(out);
+    if (isNew) { d.savedId = rec.id; state.draft = null; }
+    toast(shots && isNew && d.ocr === 'reading' ? 'Saved. Still reading the words in the background' : 'Saved');
+    location.hash = '#recipe/' + rec.id;
+  };
+  syncForm(); drawCats();
+  return h('section', { class: 'edit' },
+    h('header', { class: 'top' }, h('a', { class: 'icon-btn', href: isNew ? '#add' : '#recipe/' + d.id }, 'Cancel'), h('h1', {}, isNew ? 'Check & save' : 'Edit recipe'), h('button', { class: 'btn primary small', onclick: save }, 'Save')),
+    shots ? [statusBox, h('div', { class: 'field' }, 'Your screenshots', strip)] : null,
+    h('label', { class: 'field' }, 'Name', f.title),
+    shots ? null : h('label', { class: 'field' }, 'The recipe', f.text),
+    h('div', { class: 'row gap' }, h('label', { class: 'field' }, servLabel, f.servings), h('label', { class: 'field' }, 'Total time (min)', f.minutes)),
+    h('div', { class: 'row gap' }, h('label', { class: 'field' }, 'Calories per serving', f.kcal), h('label', { class: 'field' }, 'Protein (g) per serving', f.protein)), hint,
+    h('div', { class: 'field' }, 'Categories (picked for you; tap to change)', catBox),
+    h('label', { class: 'field' }, 'Where it came from', f.source),
+    h('button', { class: 'btn primary wide', onclick: save }, 'Save recipe'));
+}
+
+/** Edit for older recipes and recipe packs, which are kept as separate ingredients, steps and notes. */
+function viewEditLegacy(r) {
+  const d = { ...r, auto: false };
   const f = {
     title: h('input', { value: d.title, placeholder: 'Recipe name' }),
     servings: h('input', { type: 'number', min: 1, value: d.servings || 4, inputmode: 'numeric' }),
@@ -330,13 +598,11 @@ async function viewEdit(id) {
   const statedBox = d.stated ? h('label', { class: 'field check' }, useStated, ` Use the calories the recipe gives (${d.stated.kcal} cal${d.stated.p != null ? `, ${d.stated.p} g protein` : ''} per serving)`) : null;
   useStated.addEventListener('change', () => update());
   const cats = new Set([...(d.mealTypes || []), ...(d.tags || [])]);
-  let touched = !d.auto;
   const catBox = h('div', { class: 'chips' });
-  const drawCats = () => catBox.replaceChildren(...[...MEAL_TYPES, ...TAGS].map(c => h('button', { type: 'button', class: 'chip' + (cats.has(c) ? ' on' : ''), onclick: () => { touched = true; cats.has(c) ? cats.delete(c) : cats.add(c); drawCats(); } }, c)));
+  const drawCats = () => catBox.replaceChildren(...[...MEAL_TYPES, ...TAGS].map(c => h('button', { type: 'button', class: 'chip' + (cats.has(c) ? ' on' : ''), onclick: () => { cats.has(c) ? cats.delete(c) : cats.add(c); drawCats(); } }, c)));
   const update = () => {
     const n = recipeNutrition(lines(), +f.servings.value || 1, useStated.checked ? d.stated : null);
     preview.replaceChildren(nutritionCard(n, 'per serving'));
-    if (!touched) { const c = categorize({ title: f.title.value, ingredients: lines(), minutes: +f.minutes.value, notes: f.notes.value }, n.per); cats.clear(); [...c.mealTypes, ...c.tags].forEach(x => cats.add(x)); drawCats(); }
   };
   [f.title, f.servings, f.minutes, f.ings, f.notes].forEach(el => el.addEventListener('input', update));
   update(); drawCats();
@@ -349,29 +615,26 @@ async function viewEdit(id) {
     const out = { ...d, title: f.title.value, servings: +f.servings.value || 1, minutes: +f.minutes.value || null, source: f.source.value.trim(), ingredients: lines(),
       steps: f.steps.value.split('\n'), notes: f.notes.value, stated: useStated.checked ? d.stated : null, mealTypes: MEAL_TYPES.filter(c => cats.has(c)), tags: TAGS.filter(c => cats.has(c)), auto: false };
     const rec = await saveRecipe(out);
-    state.draft = null;
     toast('Saved');
     location.hash = '#recipe/' + rec.id;
   };
   return h('section', { class: 'edit' },
-    h('header', { class: 'top' }, h('a', { class: 'icon-btn', href: id === 'new' ? '#add' : '#recipe/' + id }, 'Cancel'), h('h1', {}, id === 'new' ? 'Check & save' : 'Edit recipe'), h('button', { class: 'btn primary small', onclick: save }, 'Save')),
-    id === 'new' && d.rawText ? h('p', { class: 'card tip' }, 'Check what was read. Fix any mistakes, and make sure each ingredient has an amount so the calories count.') : null,
+    h('header', { class: 'top' }, h('a', { class: 'icon-btn', href: '#recipe/' + r.id }, 'Cancel'), h('h1', {}, 'Edit recipe'), h('button', { class: 'btn primary small', onclick: save }, 'Save')),
     photo,
     h('label', { class: 'field' }, 'Name', f.title),
-    h('div', { class: 'row gap' }, h('label', { class: 'field' }, 'Servings' + (d.servingsGuessed ? ' (guessed, please check)' : ''), f.servings), h('label', { class: 'field' }, 'Total time (min)', f.minutes)),
+    h('div', { class: 'row gap' }, h('label', { class: 'field' }, 'Servings', f.servings), h('label', { class: 'field' }, 'Total time (min)', f.minutes)),
     h('label', { class: 'field' }, 'Ingredients', f.ings),
     statedBox,
     preview,
     h('label', { class: 'field' }, 'Steps', f.steps),
-    h('div', { class: 'field' }, 'Categories (picked for you; tap to change)', catBox),
+    h('div', { class: 'field' }, 'Categories (tap to change)', catBox),
     h('label', { class: 'field' }, 'Where it came from', f.source),
     h('label', { class: 'field' }, 'Notes', f.notes),
-    d.rawText ? h('details', { class: 'card' }, h('summary', {}, 'All the text read from your screenshot'), h('p', { class: 'pre small' }, d.rawText)) : null,
+    d.rawText ? h('details', { class: 'card' }, h('summary', {}, 'All the text read from the screenshot'), h('p', { class: 'pre small' }, d.rawText)) : null,
     h('button', { class: 'btn primary wide', onclick: save }, 'Save recipe'));
 }
-
 // ---------- pantry ----------
-const LOCS = ['Fridge', 'Pantry', 'Freezer'];
+const LOCS = ['Fridge', 'Freezer', 'Pantry', 'Spices'];
 const QUICK = ['eggs', 'milk', 'chicken breast', 'ground beef', 'rice', 'pasta', 'oats', 'bread', 'cheddar cheese', 'greek yogurt', 'spinach', 'broccoli', 'carrots', 'onion', 'bell pepper', 'tomatoes', 'potatoes', 'banana', 'apple', 'black beans', 'canned tuna', 'tortillas', 'peanut butter', 'frozen berries', 'salmon', 'tofu'];
 
 async function addPantry(name, loc) {
@@ -384,6 +647,7 @@ async function addPantry(name, loc) {
 }
 function guessLoc(f) {
   if (!f) return 'Pantry';
+  if (f.group === 'spice') return 'Spices';
   if (['meat', 'fish', 'egg', 'dairy', 'veg', 'greens'].includes(f.group) || ['tofu', 'hummus', 'avocado', 'salsa'].includes(f.key)) return /frozen/.test(f.name) ? 'Freezer' : 'Fridge';
   if (/frozen/.test(f.name)) return 'Freezer';
   return 'Pantry';
@@ -395,34 +659,10 @@ async function viewPantry() {
   const loc = h('select', {}, h('option', { value: '' }, 'Auto'), LOCS.map(l => h('option', { value: l }, l)));
   const add = async () => { const v = input.value.trim(); if (!v) return; await addPantry(v, loc.value); input.value = ''; render(); };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
-  const scanBox = h('div');
-  const scan = async () => {
-    const [file] = await pickFiles();
-    if (!file) return;
-    const pb = progressBox('Starting photo AI…'); scanBox.replaceChildren(pb.box);
-    try {
-      const found = await vision.findFoods(file, pb.set);
-      const have = new Set(pantry.map(p => p.key));
-      const items = found.filter(f => !have.has(f.key));
-      if (!items.length) { scanBox.replaceChildren(h('p', { class: 'card' }, found.length ? 'Everything spotted is already in your list.' : 'No food spotted. Try a closer, brighter photo of one shelf, or type the items.')); return; }
-      const checks = items.map(it => ({ it, box: h('input', { type: 'checkbox', checked: it.score >= vision.SURE || it.source === 'label' }) }));
-      scanBox.replaceChildren(h('div', { class: 'card' },
-        h('h2', {}, `Spotted ${items.length} item${items.length > 1 ? 's' : ''}`),
-        h('p', { class: 'small muted' }, 'Untick anything wrong. Photo AI can miss items in jars or at the back, so add those by typing.'),
-        h('ul', { class: 'checklist' }, checks.map(({ it, box }) => h('li', {}, h('label', {}, box, h('span', {}, it.name), h('span', { class: 'muted small' }, it.source === 'label' ? 'read on label' : it.score >= 0.55 ? 'sure' : it.score >= vision.SURE ? 'likely' : 'maybe'))))),
-        h('button', { class: 'btn primary', onclick: async () => { let n = 0; for (const { it, box } of checks) if (box.checked && await addPantry(it.name)) n++; toast(`Added ${n} item${n === 1 ? '' : 's'}`); render(); } }, 'Add ticked items')));
-    } catch (e) {
-      console.error(e);
-      scanBox.replaceChildren(h('p', { class: 'card warn' }, 'The photo AI could not run: ' + e.message + '. The first use needs an internet connection to download it.'));
-    }
-  };
   const groups = LOCS.map(l => [l, pantry.filter(p => (p.loc || 'Pantry') === l)]).filter(g => g[1].length);
   const have = new Set(pantry.map(p => p.key).filter(Boolean));
   return h('section', {}, header('My Kitchen'),
-    h('div', { class: 'card big-choice' },
-      h('h2', {}, '📷 Scan your fridge or pantry'),
-      h('p', { class: 'muted' }, 'Take a photo of a shelf. Recipeek spots the food and reads package labels, right on your phone.'),
-      h('button', { class: 'btn primary', onclick: scan }, 'Take or choose a photo'), scanBox),
+    h('p', { class: 'muted small' }, 'Keep a list of what you have: fridge, freezer, pantry and spices. The Meals tab uses it to suggest what to cook.'),
     h('div', { class: 'card' },
       h('div', { class: 'row gap' }, input, loc, h('button', { class: 'btn primary', onclick: add }, 'Add')),
       h('datalist', { id: 'foodnames' }, FOODS.map(f => h('option', { value: f.name }))),
@@ -432,9 +672,9 @@ async function viewPantry() {
       h('h2', {}, `${l} (${items.length})`),
       h('ul', { class: 'plist' }, items.map(p => h('li', {}, h('span', {}, p.name, p.key ? null : h('span', { class: 'muted small' }, ' (not in nutrition list)')),
         h('button', { class: 'x', 'aria-label': 'Remove ' + p.name, onclick: async () => { await db.del('pantry', p.id); render(); } }, '×')))))),
-      h('div', { class: 'row gap' }, h('a', { class: 'btn primary', href: '#meals' }, '🍽️ What can I make?'),
+      h('div', { class: 'row gap' },
         h('button', { class: 'btn danger', onclick: async () => { if (confirm('Remove everything from My Kitchen?')) { await db.clear('pantry'); render(); } } }, 'Clear all')))
-      : h('p', { class: 'muted center' }, 'Nothing here yet. Scan a photo or add items above.'));
+      : h('p', { class: 'muted center' }, 'Nothing here yet. Add what you have above.'));
 }
 
 // ---------- meals ----------
@@ -443,25 +683,83 @@ async function viewMeals() {
   const assume = await db.getSetting('assumeStaples', true);
   const keys = pantryKeys(pantry, assume);
   const recipes = await db.all('recipes');
-  if (!pantry.length) return h('section', {}, header('Meals'), h('div', { class: 'card empty' }, h('h2', {}, 'Tell Recipeek what you have'),
-    h('p', {}, 'Scan or list what is in your fridge and pantry, and Recipeek will build healthy meals from it and show which saved recipes you can make now.'),
-    h('a', { class: 'btn primary', href: '#pantry' }, '🥕 Go to My Kitchen')));
+  const ask = state.ask || null;
+
+  // the request box and the four quick buttons
+  const box = h('input', { class: 'search', type: 'search', value: state.askText || '', placeholder: 'e.g. suggest a healthy 5-minute breakfast', enterkeyhint: 'search', autocomplete: 'off', 'aria-label': 'What would you like to eat?',
+    oninput: e => { state.askText = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') go(null); } });
+  const go = type => { state.askText = box.value; state.ask = { text: box.value, type, seed: (state.ask ? state.ask.seed : 0) + 1 }; render(); };
+  const quick = [['Breakfast', 'Suggest breakfast'], ['Lunch', 'Suggest lunch'], ['Dinner', 'Suggest dinner'], ['Snack', 'Suggest a snack']];
+  const tools = h('div', { class: 'card' },
+    h('h2', {}, 'What would you like to eat?'),
+    h('div', { class: 'row gap nowrap' }, box, h('button', { class: 'btn primary', onclick: () => go(null) }, 'Suggest')),
+    h('p', { class: 'small muted' }, 'Try “healthy 5-minute breakfast”, “high protein dinner with chicken” or “quick vegetarian lunch”.'),
+    h('div', { class: 'quick' }, quick.map(([t, label]) => h('button', { class: 'btn' + (ask && ask.type === t ? ' primary' : ''), onclick: () => go(t) }, label))));
+
+  let results = null;
+  if (ask) {
+    const req = parseRequest(ask.text, ask.type);
+    if (!req.type && !req.healthy && !req.maxMinutes && !req.protein && !req.maxKcal && !req.veg && !req.want.length && !ask.text.trim()) results = h('p', { class: 'muted' }, 'Tap a button above, or type what you feel like.');
+    else results = suggestionCards(suggest(req, { recipes, keys, seed: ask.seed }), ask);
+  }
+  const hasStock = pantry.length > 0;
   const types = ['All', 'Breakfast', 'Lunch', 'Dinner', 'Snack'];
-  const matches = matchRecipes(recipes, keys).filter(m => m.pct >= 0.5 && (state.mealType === 'All' || (m.recipe.mealTypes || []).includes(state.mealType))).slice(0, 8);
-  const ideas = buildMeals(keys, { type: state.mealType, seed: state.seed });
+  const matches = hasStock ? matchRecipes(recipes, keys).filter(m => m.pct >= 0.5 && (state.mealType === 'All' || (m.recipe.mealTypes || []).includes(state.mealType))).slice(0, 8) : [];
+  const ideas = hasStock ? buildMeals(keys, { type: state.mealType, seed: state.seed }) : [];
   return h('section', {}, header('Meals'),
-    h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: assume, onchange: async e => { await db.setSetting('assumeStaples', e.target.checked); render(); } }), 'I have salt, pepper, oil, garlic and spices'),
-    h('div', { class: 'chips scroll' }, types.map(t => h('button', { class: 'chip' + (state.mealType === t ? ' on' : ''), onclick: () => { state.mealType = t; render(); } }, PLURAL[t] || t))),
-    matches.length ? h('div', {}, h('h2', { class: 'sec' }, 'From your saved recipes'),
-      matches.map(m => h('div', { class: 'card match' },
-        h('a', { href: '#recipe/' + m.recipe.id }, h('strong', {}, m.recipe.title)),
-        h('p', { class: 'small' }, m.missing.length ? `You have ${m.have} of ${m.of} ingredients. Missing: ${m.missing.map(x => (matchFood(x.line) || {}).name || x.line).join(', ')}` : '✓ You have everything'),
-        m.missing.length ? h('button', { class: 'btn small', onclick: async () => { await addToList(m.missing.map(x => x.line)); toast('Added to your shopping list'); } }, '🛒 Add missing to list') : null))) : null,
-    h('div', { class: 'row between' }, h('h2', { class: 'sec' }, 'Healthy ideas from your kitchen'), h('button', { class: 'btn small', onclick: () => { state.seed++; render(); } }, '🔀 New ideas')),
-    ideas.length ? ideas.map(i => ideaCard(i)) : h('p', { class: 'card muted' }, 'Add a few more foods (a protein, a vegetable and a grain or bread) to get meal ideas.'));
+    tools, results,
+    !hasStock ? h('div', { class: 'card tip' }, h('h2', {}, 'Tell Recipeek what you have'),
+      h('p', { class: 'small' }, 'Your kitchen list is empty, so suggestions can’t be matched to your food yet. Add what is in your fridge, freezer and pantry, and Recipeek will check it for you.'),
+      h('a', { class: 'btn primary', href: '#pantry' }, '🥕 Go to My Kitchen')) : null,
+    hasStock ? h('div', {},
+      h('h2', { class: 'sec' }, 'Browse everything'),
+      h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: assume, onchange: async e => { await db.setSetting('assumeStaples', e.target.checked); render(); } }), 'I have salt, pepper, oil, garlic and spices'),
+      h('div', { class: 'chips scroll' }, types.map(t => h('button', { class: 'chip' + (state.mealType === t ? ' on' : ''), onclick: () => { state.mealType = t; render(); } }, PLURAL[t] || t))),
+      matches.length ? h('div', {}, h('h3', { class: 'sec' }, 'From your saved recipes'),
+        matches.map(m => recipeMatchCard(m))) : null,
+      h('div', { class: 'row between' }, h('h3', { class: 'sec' }, 'Healthy ideas from your kitchen'), h('button', { class: 'btn small', onclick: () => { state.seed++; render(); } }, '🔀 New ideas')),
+      ideas.length ? ideas.map(i => ideaCard(i)) : h('p', { class: 'card muted' }, 'Add a few more foods (a protein, a vegetable and a grain or bread) to get meal ideas.')) : null);
 }
 
-function ideaCard(i) {
+function recipeMatchCard(m, extra) {
+  return h('div', { class: 'card match' },
+    h('a', { href: '#recipe/' + m.recipe.id }, h('strong', {}, m.recipe.title)),
+    extra || null,
+    h('p', { class: 'small' }, m.missing.length ? `You have ${m.have} of ${m.of} ingredients. Missing: ${m.missing.map(x => (matchFood(x.line) || {}).name || x.line).join(', ')}` : '✓ You have everything'),
+    m.missing.length ? h('button', { class: 'btn small', onclick: async () => { await addToList(m.missing.map(x => x.line)); toast('Added to your shopping list'); } }, '🛒 Add missing to list') : null);
+}
+
+/** Show what a request found: things that fit, or a plain "nothing fits" with the closest ideas. */
+function suggestionCards(res, ask) {
+  const { req } = res;
+  const said = describeRequest(req);
+  const out = [h('div', { class: 'chips small', 'aria-label': 'What I looked for' }, h('span', { class: 'muted small' }, 'Looking for: '), said.length ? said.map(t => h('span', { class: 'chip good' }, t)) : h('span', { class: 'muted small' }, 'anything'))];
+  req.notes.forEach(n => out.push(h('p', { class: 'small muted' }, n)));
+  if (res.noStock) out.push(h('p', { class: 'small muted' }, 'Your kitchen list is empty, so I could only look at your saved recipes and could not check what you have.'));
+  const one = c => {
+    if (c.kind === 'idea') return ideaCard(c.idea, c.missed.length ? 'Not quite: ' + c.missed.join(', ') : null);
+    const r = c.recipe, per = perServing(r);
+    const line = h('p', { class: 'small muted' }, [per ? `${r0(per.kcal)} cal` + (per.p != null ? ` · ${r0(per.p)} g protein` : '') : 'No calories yet', r.minutes ? ` · ${r.minutes} min` : ''].join(''));
+    const note = c.missed.length ? h('p', { class: 'small warn' }, 'Not quite: ' + c.missed.join(', ')) : null;
+    if (c.match) return recipeMatchCard(c.match, h('div', {}, line, note));
+    return h('div', { class: 'card match' }, h('a', { href: '#recipe/' + r.id }, h('strong', {}, r.title)), line, note,
+      h('p', { class: 'small muted' }, 'Recipeek can’t see the ingredients of this screenshot, so it can’t check your kitchen. Open it to see.'));
+  };
+  const fit = [...res.recipes, ...res.ideas];
+  if (fit.length) {
+    if (res.recipes.length) out.push(h('h3', { class: 'sec' }, 'From your saved recipes'), ...res.recipes.map(one));
+    if (res.ideas.length) out.push(h('h3', { class: 'sec' }, 'Ideas from your kitchen'), ...res.ideas.map(one));
+    out.push(h('button', { class: 'btn small', onclick: () => { state.ask = { ...ask, seed: ask.seed + 1 }; render(); } }, '🔀 Show different ideas'));
+  } else {
+    out.push(h('div', { class: 'card warn-card' }, h('strong', {}, 'Nothing fits that exactly.'),
+      h('p', { class: 'small' }, `No saved recipe or built-in idea matches ${said.length ? '“' + said.join(', ') + '”' : 'that'} with what is in your kitchen.` + (res.closest.length ? ' These are the closest:' : ' Try fewer conditions, or add more food to My Kitchen.')),
+      req.unknown.length ? h('p', { class: 'small muted' }, `I did not recognise: ${[...new Set(req.unknown)].slice(0, 4).join(', ')}.`) : null));
+    out.push(...res.closest.map(one));
+  }
+  return h('div', {}, ...out);
+}
+
+function ideaCard(i, note) {
   const body = h('div', { class: 'idea-body', hidden: true },
     h('h3', {}, 'You need (1 serving)'), h('ul', {}, i.ingredients.map(x => h('li', {}, x))),
     h('h3', {}, 'How to make it'), h('ol', {}, i.steps.map(s => h('li', {}, s))),
@@ -470,11 +768,10 @@ function ideaCard(i) {
   return h('div', { class: 'card idea' },
     h('button', { class: 'idea-head', onclick: () => { body.hidden = !body.hidden; } },
       h('div', {}, h('span', { class: 'muted small' }, i.type + ' · ' + i.minutes + ' min'), h('strong', {}, i.title),
-        h('div', { class: 'chips small' }, i.health.map(t => h('span', { class: 'chip good' }, t)))),
+        h('div', { class: 'chips small' }, i.health.map(t => h('span', { class: 'chip good' }, t))), note ? h('span', { class: 'small warn' }, note) : null),
       h('div', { class: 'imacro' }, h('b', {}, r0(i.per.kcal)), h('span', {}, 'cal'), h('b', {}, r0(i.per.p) + ' g'), h('span', {}, 'protein'))),
     body);
 }
-
 // ---------- shopping list ----------
 async function addToList(lines) {
   const list = await db.all('shopping');
@@ -503,19 +800,11 @@ async function viewList() {
 
 // ---------- settings ----------
 async function viewSettings() {
-  const aiStatus = h('div');
   return h('section', {}, h('header', { class: 'top' }, h('a', { href: '#recipes', class: 'icon-btn' }, '‹ Back'), h('h1', {}, 'Settings')),
     !isStandalone() ? h('div', { class: 'card tip' }, h('h2', {}, '📲 Put Recipeek on your home screen'),
       h('p', {}, 'It then opens full-screen like any other app, and works without internet.'),
       h('button', { class: 'btn primary', onclick: () => showInstall({ force: true }) }, 'Show me how')) : null,
     await packsCard(),
-    h('div', { class: 'card' }, h('h2', {}, '📷 Photo AI'),
-      h('p', {}, 'Fridge scanning uses a free AI that runs on your phone. It downloads once (about 150 MB, Wi-Fi recommended), then works offline.'),
-      h('button', { class: 'btn', onclick: async () => {
-        const pb = progressBox('Starting…'); aiStatus.replaceChildren(pb.box);
-        try { await vision.loadDetector(pb.set); aiStatus.replaceChildren(h('p', { class: 'good' }, '✓ Photo AI is ready.')); }
-        catch (e) { aiStatus.replaceChildren(h('p', { class: 'warn' }, 'Download failed: ' + e.message)); }
-      } }, vision.detectorReady() ? '✓ Ready' : 'Download photo AI now'), aiStatus),
     h('div', { class: 'card' }, h('h2', {}, '💾 Backup'),
       h('p', {}, 'Your recipes live only on this phone. Save a backup file now and then, and use it to move to a new phone.'),
       h('div', { class: 'row gap' },
@@ -530,7 +819,7 @@ async function viewSettings() {
         } }, 'Restore backup'))),
     h('div', { class: 'card' }, h('h2', {}, '🧪 Samples'), h('button', { class: 'btn', onclick: loadSamples }, 'Add 3 sample recipes')),
     h('div', { class: 'card' }, h('h2', {}, '🔒 Privacy'),
-      h('p', {}, 'Recipeek has no account and no servers. Your recipes, photos and kitchen list stay on this device. The free AI models are downloaded from public libraries and run on your phone.'),
+      h('p', {}, 'Recipeek has no account and no servers. Your recipes, screenshots and kitchen list stay on this device. The free text reader is downloaded once from a public library and runs on your phone.'),
       h('p', { class: 'small muted' }, 'Nutrition is estimated from average values for each ingredient and is a guide, not medical advice.')),
     h('div', { class: 'card' }, h('h2', {}, 'Start over'),
       h('button', { class: 'btn danger', onclick: async () => { if (confirm('Erase all recipes, kitchen items and lists from this phone? Save a backup first if you want to keep them.')) { for (const s of ['recipes', 'pantry', 'shopping']) await db.clear(s); toast('Erased'); location.hash = '#recipes'; } } }, 'Erase everything')),
@@ -562,3 +851,7 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
   else if (!existing) maybeShowWhatsNew(false); // a brand-new buyer: remember the version quietly
   offerInstall();
 })();
+
+
+
+

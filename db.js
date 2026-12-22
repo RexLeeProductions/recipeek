@@ -1,4 +1,4 @@
-// Everything is saved on the phone (IndexedDB). Nothing is sent anywhere.
+﻿// Everything is saved on the phone (IndexedDB). Nothing is sent anywhere.
 const DB_NAME = 'plateful' /* kept from the app's first name so saved recipes carry over */, VERSION = 1, STORES = ['recipes', 'pantry', 'shopping', 'settings'];
 let dbp = null;
 
@@ -41,7 +41,10 @@ export async function exportAll() {
   const out = { app: 'Recipeek', version: 1, saved: new Date().toISOString() };
   for (const s of STORES) {
     const rows = await all(s);
-    if (s === 'recipes') for (const r of rows) if (r.image instanceof Blob) r.image = await toDataUrl(r.image);
+    if (s === 'recipes') for (const r of rows) {
+      if (r.image instanceof Blob) r.image = await toDataUrl(r.image);
+      if (Array.isArray(r.images)) r.images = await Promise.all(r.images.map(b => b instanceof Blob ? toDataUrl(b) : b)); // screenshots (version 1.4)
+    }
     out[s] = rows;
   }
   return JSON.stringify(out);
@@ -54,7 +57,9 @@ export async function importAll(json) {
   for (const s of STORES) for (const row of data[s] || []) {
     if (s === 'recipes' && typeof row.image === 'string' && row.image.startsWith('data:image/')) row.image = await fromDataUrl(row.image);
     else if (s === 'recipes') delete row.image;
+    if (s === 'recipes' && Array.isArray(row.images)) row.images = await Promise.all(row.images.filter(u => typeof u === 'string' && u.startsWith('data:image/')).map(fromDataUrl));
     await put(s, row);
   }
   return (data.recipes || []).length;
 }
+

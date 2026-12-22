@@ -1,7 +1,7 @@
-{
+﻿{
   "name": "Recipeek: Recipe Saver & Fridge Meals",
   "short_name": "Recipeek",
-  "description": "Save recipes from screenshots, count calories and protein per serving, and build healthy meals from your fridge.",
+  "description": "Save recipes from screenshots, count calories and protein per serving, and get healthy meal suggestions from what is in your kitchen.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -13,3 +13,4 @@
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
+
