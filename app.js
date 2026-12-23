@@ -726,7 +726,7 @@ function recipeMatchCard(m, extra) {
   return h('div', { class: 'card match' },
     h('a', { href: '#recipe/' + m.recipe.id }, h('strong', {}, m.recipe.title)),
     extra || null,
-    h('p', { class: 'small' }, m.missing.length ? `You have ${m.have} of ${m.of} ingredients. Missing: ${m.missing.map(x => (matchFood(x.line) || {}).name || x.line).join(', ')}` : '✓ You have everything'),
+    h('p', { class: 'small' }, m.missing.length ? `You have ${m.have} of ${m.of} ingredients. Missing: ${m.missing.map(x => { const f = matchFood(x.line); return f && f.group !== 'spice' ? f.name : x.line; }).join(', ')}` : '✓ You have everything'),
     m.missing.length ? h('button', { class: 'btn small', onclick: async () => { await addToList(m.missing.map(x => x.line)); toast('Added to your shopping list'); } }, '🛒 Add missing to list') : null);
 }
 
@@ -774,11 +774,13 @@ function ideaCard(i, note) {
     body);
 }
 // ---------- shopping list ----------
-async function addToList(lines) {
+// keepText: true for things the person typed themselves, which are saved exactly as written (any item, any spelling).
+// Recipe lines are tidied to the food's name, except spices: all spices share one entry, so "garlic powder" would become "cumin".
+async function addToList(lines, keepText = false) {
   const list = await db.all('shopping');
   for (const line of lines) {
     const f = matchFood(line);
-    const text = f ? f.name : line;
+    const text = (!keepText && f && f.group !== 'spice') ? f.name : line;
     if (!list.some(x => x.text.toLowerCase() === text.toLowerCase() && !x.done)) { const it = { id: db.newId(), text, done: false, added: Date.now() }; await db.put('shopping', it); list.push(it); }
   }
 }
@@ -786,7 +788,7 @@ async function addToList(lines) {
 async function viewList() {
   const items = (await db.all('shopping')).sort((a, b) => a.done - b.done || a.added - b.added);
   const input = h('input', { placeholder: 'Add to list', autocomplete: 'off' });
-  const add = async () => { if (input.value.trim()) { await addToList([input.value.trim()]); render(); } };
+  const add = async () => { if (input.value.trim()) { await addToList([input.value.trim()], true); render(); } };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
   const text = items.filter(i => !i.done).map(i => '• ' + i.text).join('\n');
   return h('section', {}, header('Shopping list'),
