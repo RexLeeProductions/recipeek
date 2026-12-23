@@ -7,12 +7,14 @@ import * as db from './db.js';
 import * as CODES from './codes.js';
 const APP_HASHES = CODES.APP_HASHES || [], PACK_HASHES = CODES.PACK_HASHES || {}, BUNDLE_HASHES = CODES.BUNDLE_HASHES || [];
 
-export const ETSY_SHOP = 'https://www.etsy.com/shop/RexLeePrintables';
+export const ETSY_SHOP = 'https://www.etsy.com/shop/RexCetera';
+export const ETSY_APP = 'https://www.etsy.com/listing/4646681718';
+export const ETSY_BUNDLE = 'https://www.etsy.com/listing/4647028358';
 
 export const PACKS = [
-  { id: 'protein', emoji: '💪', name: 'High-Protein Meal Prep', blurb: '15 make-ahead breakfasts, lunches and dinners, most with 30 g+ protein per serving.' },
-  { id: 'budget', emoji: '💰', name: 'Budget Family Dinners', blurb: '15 cheap, filling dinners made from pantry basics, each serving 4 to 6.' },
-  { id: 'airfryer', emoji: '🔥', name: 'Air Fryer Favourites', blurb: '15 crispy air fryer mains, sides, snacks and a dessert, with less oil.' },
+  { id: 'protein', url: 'https://www.etsy.com/listing/4647034699', emoji: '💪', name: 'High-Protein Meal Prep', blurb: '15 make-ahead breakfasts, lunches and dinners, most with 30 g+ protein per serving.' },
+  { id: 'budget', url: 'https://www.etsy.com/listing/4647035401', emoji: '💰', name: 'Budget Family Dinners', blurb: '15 cheap, filling dinners made from pantry basics, each serving 4 to 6.' },
+  { id: 'airfryer', url: 'https://www.etsy.com/listing/4647027914', emoji: '🔥', name: 'Air Fryer Favourites', blurb: '15 crispy air fryer mains, sides, snacks and a dessert, with less oil.' },
 ];
 
 const LOCAL_KEY = 'recipeek-unlocked';

@@ -6,7 +6,7 @@ import * as vision from './vision.js';
 import { SAMPLES } from './samples.js';
 import { showInstall, offerInstall, isStandalone, isIOS } from './install.js';
 import { maybeShowWhatsNew, showWhatsNew, CHANGES, CURRENT } from './whatsnew.js';
-import { isUnlocked, loadUnlock, redeem, ownedPacks, packRecipes, PACKS, ETSY_SHOP } from './unlock.js';
+import { isUnlocked, loadUnlock, redeem, ownedPacks, packRecipes, PACKS, ETSY_APP, ETSY_BUNDLE } from './unlock.js';
 
 // ---------- tiny DOM helper (all text goes in as text, never as HTML) ----------
 function h(tag, attrs, ...kids) {
@@ -189,7 +189,7 @@ function viewLock() {
       else toast('Recipe pack saved. Now enter your Recipeek code (it starts with RPK).');
     })),
     h('p', { class: 'small muted' }, 'Lost your code? On Etsy, open Purchases and download the files again.'),
-    h('p', { class: 'small' }, 'Don’t have Recipeek yet? ', h('a', { href: ETSY_SHOP, target: '_blank', rel: 'noopener' }, 'Get it on Etsy')));
+    h('p', { class: 'small' }, 'Don’t have Recipeek yet? ', h('a', { href: ETSY_APP, target: '_blank', rel: 'noopener' }, 'Get it on Etsy')));
 }
 
 async function packsCard() {
@@ -205,7 +205,8 @@ async function packsCard() {
             catch (err) { alert(err.message); }
             e.target.disabled = false;
           } }, '✓ Add again')
-        : h('a', { class: 'btn small', href: ETSY_SHOP, target: '_blank', rel: 'noopener' }, 'Get it on Etsy'))),
+        : h('a', { class: 'btn small', href: p.url, target: '_blank', rel: 'noopener' }, 'Get it on Etsy'))),
+    h('p', { class: 'small' }, h('a', { href: ETSY_BUNDLE, target: '_blank', rel: 'noopener' }, '🎁 Get all 3 packs together for less')),
     h('h3', {}, 'Have a code?'),
     codeBox(() => render()));
 }
