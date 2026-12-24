@@ -31,7 +31,6 @@ export const CHANGES = [
   {
     version: '1.1', date: 'December 2026',
     items: [
-      'Recipe packs: add 15 ready-made recipes at a time, with calories and protein already counted (Settings → Recipe packs).',
       'Fractions like ½ and ¼ are read correctly from screenshots.',
       'A step-by-step guide to put Recipeek on your home screen.',
       'The Recipeek logo now greets you when the app opens.',

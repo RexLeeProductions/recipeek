@@ -192,11 +192,14 @@ function viewLock() {
     h('p', { class: 'small' }, 'Don’t have Recipeek yet? ', h('a', { href: ETSY_APP, target: '_blank', rel: 'noopener' }, 'Get it on Etsy')));
 }
 
+// The packs are not on sale on Etsy at the moment. Set this to true to show the links to buy them again.
+const PACKS_ON_SALE = false;
+
 async function packsCard() {
-  const owned = await ownedPacks();
+  const owned = await ownedPacks(), shown = PACKS_ON_SALE ? PACKS : PACKS.filter(p => owned[p.id]);
   return h('div', { class: 'card', id: 'packs' }, h('h2', {}, '🎁 Recipe packs'),
-    h('p', { class: 'small muted' }, 'Ready-made recipes with calories and protein already counted. Buy a pack on Etsy (or all 3 together for less), then enter its code below.'),
-    PACKS.map(p => h('div', { class: 'pack' },
+    h('p', { class: 'small muted' }, PACKS_ON_SALE ? 'Ready-made recipes with calories and protein already counted. Buy a pack on Etsy (or all 3 together for less), then enter its code below.' : 'If you have a recipe pack code, enter it here.'),
+    shown.map(p => h('div', { class: 'pack' },
       h('div', {}, h('strong', {}, p.emoji + ' ' + p.name), h('p', { class: 'small muted' }, p.blurb)),
       owned[p.id]
         ? h('button', { class: 'btn small', onclick: async e => {
@@ -206,8 +209,8 @@ async function packsCard() {
             e.target.disabled = false;
           } }, '✓ Add again')
         : h('a', { class: 'btn small', href: p.url, target: '_blank', rel: 'noopener' }, 'Get it on Etsy'))),
-    h('p', { class: 'small' }, h('a', { href: ETSY_BUNDLE, target: '_blank', rel: 'noopener' }, '🎁 Get all 3 packs together for less')),
-    h('h3', {}, 'Have a code?'),
+    PACKS_ON_SALE ? h('p', { class: 'small' }, h('a', { href: ETSY_BUNDLE, target: '_blank', rel: 'noopener' }, '🎁 Get all 3 packs together for less')) : null,
+    PACKS_ON_SALE ? h('h3', {}, 'Have a code?') : null,
     codeBox(() => render()));
 }
 
